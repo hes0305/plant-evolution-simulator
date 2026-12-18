@@ -9,12 +9,12 @@
  * -> fruit with seeds -> dormancy broken by winter chilling -> germination. Annual and semelparous:
  * the plant dies after releasing its seeds.
  * Simplified [A]: pollen grains are realized at each pollinator visit rather than as cohorts;
- * one seed per ovule; no self-incompatibility (that is a trait for Prompt 7).
+ * one seed per ovule; self-compatible (the perennial herb template carries gametophytic SI).
  */
 import type { LifeCycleTemplate } from './types';
-import { phys, reproMultiplier, moisture, isSoil } from './common';
+import { phys, reproMultiplier, moisture, isSoil, founderGenome } from './common';
+import { seedPlantTemplate } from './seedPlant';
 import { createIndividual, daysInStage, kill, setStage, freeSlots } from '../organisms/individual';
-import { randomGenome } from '../genetics/genome';
 import { initiateOvules, animalPollination, autonomousSelfing, fertilizeOvules, matureSeeds } from '../reproduction/seedPlants';
 
 const P = {
@@ -59,6 +59,7 @@ export const annualHerb: LifeCycleTemplate = {
   sexSystem: 'hermaphrodite flowers, self-compatible, mixed mating',
   pollinationVector: 'animal',
   cohortKinds: [],
+  founderStage: 'seed',
   defaultParams: P,
   notes: [
     '[E] Flowers: stamens (microsporangia) and carpels enclosing ovules.',
@@ -96,14 +97,13 @@ export const annualHerb: LifeCycleTemplate = {
     { from: 'fruiting', to: 'dead', action: 'die', note: 'Annual: the plant dies after seed release.' },
   ],
 
-  makeFounder(ctx, cell) {
-    const rng = ctx.rng('founders');
+  makeFounder(ctx, cell, lineage) {
     const s = createIndividual(ctx, {
-      templateId: 'annualHerb', lineageId: ctx.state.lineages.find((l) => l.templateId === 'annualHerb')!.id, stage: 'seed',
-      genome: randomGenome(rng, 2), cell, motherId: null, fatherId: null, originEvent: 'founder', carbon_gC: P.seedReserve_gC, biomass_gC: 0.01,
+      templateId: 'annualHerb', lineageId: lineage.id, stage: 'seed',
+      genome: founderGenome(ctx, lineage, 'sporophyte'), cell, motherId: null, fatherId: null, originEvent: 'founder', carbon_gC: P.seedReserve_gC, biomass_gC: 0.01,
       generationIndex: 0, lineageZygoteTick: null, via: 'founder',
     });
-    s.reproduction.seedTissue = { nutritive: 'endosperm', nutritivePloidy: 3 };
+    s.reproduction.seedTissue = { nutritive: 'endosperm', nutritivePloidy: (3 * lineage.sporophytePloidy) / 2 };
     s.reproduction.chillDays = 60; // founders are sown as already-chilled seed
   },
 
@@ -161,9 +161,72 @@ export const annualHerb: LifeCycleTemplate = {
         carbon_gC: tp.seedReserve_gC, biomass_gC: 0.01, generationIndex: gen.generationIndex, lineageZygoteTick: gen.lineageZygoteTick,
         via: 'seedMaturation',
       });
-      seed.reproduction.seedTissue = { nutritive: 'endosperm', nutritivePloidy: ov.nutritivePloidy ?? 3 };
+      seed.reproduction.seedTissue = { nutritive: 'endosperm', nutritivePloidy: ov.nutritivePloidy ?? (3 * ind.ploidy) / 2 };
       seed.dispersing = { kernelMean_m: tp.seedKernelMean_m, windBiased: false };
     });
     if (ind.reproduction.ovules.length === 0) kill(ctx, ind, 'senescenceAfterSeedRelease');
   },
 };
+
+const herbSeed = phys({ maxBiomass_gC: 0.02, resp_d: 0.0005, frostKill_C: -60, baseHazard_d: 0.0006, maxAge_d: 1825 });
+
+/** Self-incompatible, insect-pollinated, iteroparous perennial herb with fleshy, bird-dispersed fruits. */
+export const perennialHerb = seedPlantTemplate({
+  id: 'perennialHerb', clade: 'angiosperm', label: 'Perennial herb (angiosperm, self-incompatible)', color: '#d6336c',
+  modeledOn: 'a self-incompatible, insect-pollinated perennial herb with berries (Solanaceae/Rosaceae-like GSI); test organism, not a species',
+  sexSystem: 'hermaphrodite', sexSystemLabel: 'hermaphrodite flowers, gametophytic self-incompatibility (S-locus)',
+  vector: 'animal', delivery: 'pollenTubeSiphonogamy', fertilization: 'double', selfIncompatibility: 'gametophytic', nutritive: 'endosperm',
+  organs: 'hermaphrodite flowers', seedDescription: 'Seed in a fleshy berry, dispersed by birds.',
+  juvenileLabel: 'Juvenile rosette', adultLabel: 'Flowering perennial', adultDescription: 'Iteroparous perennial: flowers every summer, dies back to a rootstock in winter (not drawn).',
+  founderBiomass_gC: 8,
+  physiology: {
+    seed: herbSeed,
+    seedling: phys({ maxGain_gC_m2_d: 6, sla_m2_gC: 0.025, maxBiomass_gC: 0.5, resp_d: 0.008, hMax_m: 0.05, tBase_C: 5, tOpt_C: 22, wilt: 0.2, frostKill_C: -8, baseHazard_d: 0.003, maxAge_d: 730 }),
+    juvenile: phys({ maxGain_gC_m2_d: 6, sla_m2_gC: 0.02, maxBiomass_gC: 4, resp_d: 0.005, hMax_m: 0.25, tBase_C: 5, tOpt_C: 22, wilt: 0.18, frostKill_C: -25, baseHazard_d: 0.0006, maxAge_d: 3650 }),
+    adult: phys({ maxGain_gC_m2_d: 6, sla_m2_gC: 0.012, maxBiomass_gC: 15, resp_d: 0.004, hMax_m: 0.5, tBase_C: 5, tOpt_C: 22, wilt: 0.16, frostKill_C: -30, baseHazard_d: 0.0006, maxAge_d: 5475 }),
+  },
+  params: {
+    seedlingAge_d: 120, juvenilePeriod_d: 730, reproductiveMinBiomass_gC: 4, coneDay: 75, pollinationWindow_d: 25,
+    maxOvulesPerYear: 8, biomassPerOvule_gC: 0.8, ovuleCost_gC: 0.03,
+    pollinatorVisitRate_d: 3, pollinatorRadius_cells: 4, geitonogamyShare: 0.2, ovulesPerVisit: 2,
+    pollinationToFertilization_d: 1, seedMaturation_d: 30, seedKernelMean_m: 15, seedWindBiased: 0, seedReserve_gC: 0.01,
+    chillDaysRequired: 30, germinationLastDay: 130, germinationMinMoisture: 0.35,
+  },
+  notes: [
+    '[E] Flowers with stamens and carpels; ovules enclosed in the ovary; double fertilization gives a zygote (P) and endosperm (3P/2).',
+    '[E] Gametophytic self-incompatibility (GSI): a pollen tube is arrested in the style when its own haploid S allele matches either S allele of the pistil, so self pollen and pollen sharing an S allele fail (Takayama & Isogai 2005).',
+    '[E] GSI often breaks down in polyploids because diploid pollen carrying two different S alleles is accepted (competitive interaction; Mable 2004).',
+    '[A] 24 S alleles at one locus; S-allele dominance, pseudo-self-compatibility and mutation to new S alleles are not modeled.',
+    '[A] Iteroparous: survives winter as a rootstock that the model treats as a frost-hardy adult; flowers once a year.',
+  ],
+});
+
+/** Dioecious, wind-pollinated shrub with tiny, short-lived, wind-dispersed seeds. */
+export const windShrub = seedPlantTemplate({
+  id: 'windShrub', clade: 'angiosperm', label: 'Wind-pollinated shrub (angiosperm, dioecious)', color: '#748ffc',
+  modeledOn: 'a dioecious, wind-pollinated catkin shrub of wet ground with plumed, short-lived seeds (Populus/Salix-like seeds, Myrica-like pollination); test organism, not a species',
+  sexSystem: 'dioecious', sexSystemLabel: 'dioecious (staminate and pistillate plants, XY)',
+  vector: 'wind', delivery: 'pollenTubeSiphonogamy', fertilization: 'double', nutritive: 'endosperm',
+  organs: 'catkins of reduced unisexual flowers', seedDescription: 'Tiny plumed seed released from a capsule; short-lived, germinates at once on wet ground.',
+  juvenileLabel: 'Juvenile shrub', adultLabel: 'Flowering shrub', adultDescription: 'Shrub bearing either staminate or pistillate catkins in early spring.', adultGlyph: 'square',
+  founderBiomass_gC: 150,
+  physiology: {
+    seed: phys({ maxBiomass_gC: 0.005, resp_d: 0.002, frostKill_C: -60, baseHazard_d: 0.01, maxAge_d: 60 }),
+    seedling: phys({ maxGain_gC_m2_d: 5, sla_m2_gC: 0.02, maxBiomass_gC: 2, resp_d: 0.006, hMax_m: 0.1, tBase_C: 5, tOpt_C: 20, wilt: 0.3, frostKill_C: -15, baseHazard_d: 0.003, maxAge_d: 1095 }),
+    juvenile: phys({ maxGain_gC_m2_d: 5, sla_m2_gC: 0.01, maxBiomass_gC: 80, resp_d: 0.003, hMax_m: 1.2, tBase_C: 5, tOpt_C: 20, wilt: 0.25, frostKill_C: -35, baseHazard_d: 0.0005, maxAge_d: 7300 }),
+    adult: phys({ maxGain_gC_m2_d: 5, sla_m2_gC: 0.005, maxBiomass_gC: 400, resp_d: 0.002, hMax_m: 3, tBase_C: 5, tOpt_C: 20, wilt: 0.22, frostKill_C: -40, baseHazard_d: 0.0002, maxAge_d: 18250 }),
+  },
+  params: {
+    seedlingAge_d: 200, juvenilePeriod_d: 730, reproductiveMinBiomass_gC: 20, coneDay: 10, pollinationWindow_d: 20,
+    maxOvulesPerYear: 60, biomassPerOvule_gC: 4, ovuleCost_gC: 0.005,
+    pollenUnitsPerYear: 300000, pollenKernelMean_m: 15, pollenCaptureRate: 1.5e-4, pollenCloudRadius_cells: 4,
+    pollinationToFertilization_d: 2, seedMaturation_d: 45, seedKernelMean_m: 25, seedWindBiased: 1, seedReserve_gC: 0.002,
+    chillDaysRequired: 0, germinationLastDay: 200, germinationMinMoisture: 0.55,
+  },
+  notes: [
+    '[E] Dioecy (separate staminate and pistillate plants) occurs in about 6% of angiosperm species (Renner 2014); it enforces outcrossing.',
+    '[E] Wind pollination has evolved repeatedly in angiosperms, usually with reduced, unisexual flowers in catkins and abundant pollen.',
+    '[E] Plumed willow and poplar seeds are short-lived and germinate within days on wet ground; they form no persistent seed bank.',
+    '[A] XY sex determination at one locus; double fertilization as in other angiosperms.',
+  ],
+});

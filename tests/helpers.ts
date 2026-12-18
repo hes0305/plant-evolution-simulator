@@ -24,3 +24,13 @@ export function sim(seed: string, templates?: TemplateId[], mutate?: (p: SimPara
 export function counter(s: SimState, key: string): number {
   return s.counters[key] ?? 0;
 }
+
+/** A 28 x 18 test world with an explicit founder list (dry at the top, wet at the bottom). */
+export function world(seed: string, founders: ScenarioSettings['founders'], mutate?: (p: SimParams) => void): SimState {
+  const params = defaultParams();
+  mutate?.(params);
+  return createSimulation({
+    seed, params,
+    scenario: { name: 'Stage-2 test world', width: 28, height: 18, cellSize_m: 1, latitude_deg: 45, patchCount: 8, founders },
+  });
+}

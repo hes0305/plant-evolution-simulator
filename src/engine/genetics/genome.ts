@@ -10,28 +10,34 @@
  * independent assortment per locus); trait effects are additive (mean of allele values across sets,
  * so no dominance yet); no regulatory network; no unreduced gametes or polyploidy.
  */
-import type { Genome } from '../core/types';
+import type { Genome, Phase } from '../core/types';
 import type { Rng } from '../core/rng';
 
-export type LocusKind = 'trait' | 'marker' | 'sexUV';
+export type LocusKind = 'trait' | 'marker' | 'sexUV' | 'sLocus';
 
 export interface LocusDef {
   name: string;
   kind: LocusKind;
+  /** Phase-expression mask: the life-cycle phases in which a trait locus is expressed. */
+  expressedIn: Phase[];
   description: string;
 }
 
+const BOTH: Phase[] = ['gametophyte', 'sporophyte'];
+
 /** One shared layout for all starter lineages in this stage. */
 export const LOCI: LocusDef[] = [
-  { name: 'vigour', kind: 'trait', description: 'Scales maximum carbon gain by (1 + 0.2 x value).' },
-  { name: 'droughtTolerance', kind: 'trait', description: 'Lowers the soil-moisture fraction at which vascular uptake stops by 0.05 x value.' },
-  { name: 'reproEffort', kind: 'trait', description: 'Scales propagule output by (1 + 0.25 x value).' },
-  { name: 'phenologyShift', kind: 'trait', description: 'Shifts reproductive timing by 5 x value days.' },
-  { name: 'sexUV', kind: 'sexUV', description: 'U (0, female) or V (1, male) sex-determining region; only read by dioicous bryophytes.' },
-  { name: 'm1', kind: 'marker', description: 'Neutral marker (integer allele states 0..15).' },
-  { name: 'm2', kind: 'marker', description: 'Neutral marker.' },
-  { name: 'm3', kind: 'marker', description: 'Neutral marker.' },
-  { name: 'm4', kind: 'marker', description: 'Neutral marker.' },
+  { name: 'vigour', kind: 'trait', expressedIn: ['sporophyte'], description: 'Sporophyte-expressed: scales sporophyte carbon gain by (1 + 0.2 x value).' },
+  { name: 'gametophyteVigour', kind: 'trait', expressedIn: ['gametophyte'], description: 'Gametophyte-expressed: scales free-living gametophyte carbon gain by (1 + 0.2 x value).' },
+  { name: 'droughtTolerance', kind: 'trait', expressedIn: ['sporophyte'], description: 'Lowers the soil-moisture fraction at which vascular uptake stops by 0.05 x value.' },
+  { name: 'reproEffort', kind: 'trait', expressedIn: BOTH, description: 'Scales propagule output by (1 + 0.25 x value).' },
+  { name: 'phenologyShift', kind: 'trait', expressedIn: BOTH, description: 'Shifts reproductive timing by 5 x value days.' },
+  { name: 'sexUV', kind: 'sexUV', expressedIn: BOTH, description: 'Sex-determining region: U (0, female) / V (1, male) in dioicous bryophytes; X (0) / Y (1) in dioecious seed plants, where XY is male.' },
+  { name: 'sLocus', kind: 'sLocus', expressedIn: BOTH, description: 'Self-incompatibility S-allele (integer 1..24); read only by self-incompatible angiosperms.' },
+  { name: 'm1', kind: 'marker', expressedIn: [], description: 'Neutral marker (integer allele states 0..15).' },
+  { name: 'm2', kind: 'marker', expressedIn: [], description: 'Neutral marker.' },
+  { name: 'm3', kind: 'marker', expressedIn: [], description: 'Neutral marker.' },
+  { name: 'm4', kind: 'marker', expressedIn: [], description: 'Neutral marker.' },
 ];
 export const LOCUS_INDEX: Record<string, number> = Object.fromEntries(LOCI.map((l, i) => [l.name, i]));
 export const TRAIT_NAMES = LOCI.filter((l) => l.kind === 'trait').map((l) => l.name);
@@ -49,6 +55,7 @@ export function randomSet(rng: Rng, sexAllele: number): number[] {
   return LOCI.map((l) => {
     if (l.kind === 'trait') return round4(rng.normal(0, 0.3));
     if (l.kind === 'marker') return rng.int(16);
+    if (l.kind === 'sLocus') return 1 + rng.int(24);
     return sexAllele;
   });
 }
@@ -66,7 +73,7 @@ function round4(x: number): number {
 function mutateSet(set: number[], rng: Rng, rate: number, effectSD: number): void {
   for (let i = 0; i < set.length; i++) {
     const kind = LOCI[i].kind;
-    if (kind === 'sexUV') continue; // sex-determining region is not mutated in this stage
+    if (kind === 'sexUV' || kind === 'sLocus') continue; // not mutated in this stage
     if (!rng.chance(rate)) continue;
     if (kind === 'trait') set[i] = round4(set[i] + rng.normal(0, effectSD));
     else set[i] = rng.int(16);
@@ -104,16 +111,32 @@ export function mitoticCopy(g: Genome, rng: Rng, mutationRate: number, effectSD:
   return c;
 }
 
-/** Additive expressed trait values: mean allele value across sets. */
-export function expressTraits(g: Genome): Record<string, number> {
+/**
+ * Expressed trait values for a carrier in `phase`: additive mean of allele values across sets for
+ * the trait loci whose phase-expression mask includes that phase. Loci not expressed in the phase
+ * are reported as 0 (no effect), so a haploid gametophyte and a diploid sporophyte of the same
+ * lineage express different subsets of one inherited genome.
+ */
+export function expressTraits(g: Genome, phase: Phase): Record<string, number> {
   const out: Record<string, number> = {};
   for (const name of TRAIT_NAMES) {
     const i = LOCUS_INDEX[name];
+    if (!LOCI[i].expressedIn.includes(phase)) { out[name] = 0; continue; }
     let sum = 0;
     for (const s of g.sets) sum += s[i];
     out[name] = round4(sum / g.sets.length);
   }
   return out;
+}
+
+/** S-alleles carried by a genome (one per set). */
+export function sAlleles(g: Genome): number[] {
+  return g.sets.map((s) => s[LOCUS_INDEX.sLocus]);
+}
+
+/** Count of Y (value 1) alleles at the sex-determining region. */
+export function yCount(g: Genome): number {
+  return g.sets.reduce((n, s) => n + (s[LOCUS_INDEX.sexUV] === 1 ? 1 : 0), 0);
 }
 
 /** Allele carried at the U/V sex-determining region in a haploid gametophyte genome. */

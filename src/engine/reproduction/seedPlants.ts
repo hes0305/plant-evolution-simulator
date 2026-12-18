@@ -12,7 +12,7 @@
  */
 import type { Ctx } from '../core/context';
 import type { Individual, Ovule } from '../core/types';
-import { meiosis, mitoticCopy, syngamy } from '../genetics/genome';
+import { meiosis, mitoticCopy, syngamy, sAlleles } from '../genetics/genome';
 import { count, logEvent } from '../core/events';
 import { realizeMeioticUnit } from './propagules';
 import { recordZygote } from '../speciation/lineages';
@@ -30,37 +30,62 @@ export function initiateOvules(ctx: Ctx, ind: Individual, n: number): void {
     const fg = meiosis(ind.genome, ctx.rng('meiosis'), p.mutationRatePerLocus, p.mutationEffectSD);
     ind.reproduction.ovules.push({
       femaleGametophyte: fg, initiatedTick: ctx.state.tick, pollinatedTick: null, pollenGenome: null,
-      pollenParentId: null, selfed: false, fertilizedTick: null, embryo: null, nutritivePloidy: null,
+      pollenParentId: null, selfed: false, fertilizedTick: null, embryo: null, nutritivePloidy: null, extraEmbryos: 0,
     });
   }
   count(ctx.state, `ovules:${ind.templateId}`, n);
 }
 
-function pollinate(ctx: Ctx, mother: Individual, ovule: Ovule, pollenGenome: Ovule['pollenGenome'], fatherId: number): void {
+/**
+ * Gametophytic self-incompatibility [E: Solanaceae/Rosaceae/Plantaginaceae-type GSI]: the pollen
+ * tube is arrested when the pollen's own (haploid) S allele matches either S allele of the pistil.
+ * Diploid pollen of a polyploid carrying two different S alleles is accepted (competitive
+ * interaction; the usual route by which polyploidy breaks GSI).
+ */
+export function siRejects(ctx: Ctx, mother: Individual, pollen: NonNullable<Ovule['pollenGenome']>): boolean {
+  if (ctx.templates[mother.templateId].selfIncompatibility !== 'gametophytic') return false;
+  const p = new Set(sAlleles(pollen));
+  if (p.size !== 1) return false;
+  const pistil = sAlleles(mother.genome);
+  return pistil.includes([...p][0]);
+}
+
+/** Pollen lands on an ovule (or stigma). Returns false when self-incompatibility rejects it. */
+function pollinate(ctx: Ctx, mother: Individual, ovule: Ovule, pollenGenome: NonNullable<Ovule['pollenGenome']>, fatherId: number): boolean {
+  if (siRejects(ctx, mother, pollenGenome)) {
+    count(ctx.state, `siRejected:${mother.templateId}`);
+    if (fatherId === mother.id) count(ctx.state, `siRejectedSelf:${mother.templateId}`);
+    return false;
+  }
   ovule.pollinatedTick = ctx.state.tick;
   ovule.pollenGenome = pollenGenome;
   ovule.pollenParentId = fatherId;
   ovule.selfed = fatherId === mother.id;
   count(ctx.state, `pollination:${mother.templateId}`);
   if (ovule.selfed) count(ctx.state, `selfPollination:${mother.templateId}`);
+  return true;
 }
 
 /**
- * Wind pollination: pollen cohorts sitting in the ovule's cell (after the dispersal phase) are the
- * pollen cloud. Daily capture chance per open ovule = 1 - exp(-captureRate x pollen units in cell).
+ * Wind pollination: pollen cohorts that have settled (after the dispersal phase) form the pollen
+ * cloud. With `cloudRadius_cells` = 0 only the ovule's own cell counts; with r > 0 the cloud is the
+ * mean pollen load over the (2r+1)^2 cells around the ovule [A: stands in for turbulent mixing of
+ * airborne pollen]. Daily capture chance per open ovule = 1 - exp(-captureRate x cloud units).
  */
-export function windPollination(ctx: Ctx, mother: Individual, captureRate: number): void {
+export function windPollination(ctx: Ctx, mother: Individual, captureRate: number, cloudRadius_cells = 0): void {
   assertSeedPlant(ctx, mother);
   const open = mother.reproduction.ovules.filter((o) => o.pollinatedTick === null);
   if (open.length === 0) return;
-  const clouds = ctx.state.cohorts.filter((c) => c.kind === 'pollen' && c.cell === mother.cell && c.templateId === mother.templateId && !c.pendingDispersal && c.count >= 1);
-  const units = clouds.reduce((s, c) => s + c.count, 0);
-  if (units <= 0) return;
+  const cells = cloudRadius_cells > 0 ? new Set(neighbourhood(ctx.state.world, mother.cell, cloudRadius_cells)) : new Set([mother.cell]);
+  const clouds = ctx.state.cohorts.filter((c) => c.kind === 'pollen' && cells.has(c.cell) && c.templateId === mother.templateId && !c.pendingDispersal && c.count >= 1);
+  const raw = clouds.reduce((s, c) => s + c.count, 0);
+  if (raw <= 0) return;
+  const units = raw / cells.size;
   const rng = ctx.rng('gametes');
   const pCap = 1 - Math.exp(-captureRate * units);
   for (const ov of open) {
     if (!rng.chance(pCap)) continue;
-    let r = rng.next() * units;
+    let r = rng.next() * raw;
     let chosen = clouds[clouds.length - 1];
     for (const c of clouds) { r -= c.count; if (r < 0) { chosen = c; break; } }
     pollinate(ctx, mother, ov, realizeMeioticUnit(ctx, chosen), chosen.parentId);
@@ -89,9 +114,9 @@ export function animalPollination(ctx: Ctx, mother: Individual, isPollenDonor: (
     const self = donors.length === 0 || rng.chance(selfVisitShare);
     if (self && !isPollenDonor(mother)) continue;
     const donor = self ? mother : rng.pick(donors);
-    for (let j = 0; j < ovulesPerVisit && k < open.length; j++, k++) {
+    for (let j = 0; j < ovulesPerVisit && k < open.length; j++) {
       const pollen = meiosis(donor.genome, ctx.rng('meiosis'), p.mutationRatePerLocus, p.mutationEffectSD);
-      pollinate(ctx, mother, open[k], pollen, donor.id);
+      if (pollinate(ctx, mother, open[k], pollen, donor.id)) k++;
     }
   }
 }
@@ -113,7 +138,7 @@ export function autonomousSelfing(ctx: Ctx, mother: Individual, probability: num
  * gametophyte becomes the nutritive tissue (P/2). Double fertilization (angiosperms): egg + sperm
  * -> zygote (P); two polar nuclei + second sperm -> endosperm (3P/2).
  */
-export function fertilizeOvules(ctx: Ctx, mother: Individual, interval_d: number): void {
+export function fertilizeOvules(ctx: Ctx, mother: Individual, interval_d: number, secondFertilizationProb = 0): void {
   assertSeedPlant(ctx, mother);
   const tpl = ctx.templates[mother.templateId];
   const rng = ctx.rng('gametes');
@@ -128,6 +153,13 @@ export function fertilizeOvules(ctx: Ctx, mother: Individual, interval_d: number
     ov.nutritivePloidy = tpl.fertilization === 'double' ? 2 * fgPloidy + sperm.sets.length : fgPloidy;
     count(ctx.state, `syngamy:${mother.templateId}`);
     if (tpl.fertilization === 'double') count(ctx.state, `doubleFertilization:${mother.templateId}`);
+    if (tpl.maleGameteDelivery === 'pollenTubeMotileSperm') count(ctx.state, `motileSpermInOvule:${mother.templateId}`);
+    // Gnetalean (Ephedra) second fertilization: the second sperm fuses with the ventral canal
+    // nucleus, giving a supernumerary diploid zygote; no endosperm forms (Friedman 1990).
+    if (tpl.gnetaleanSecondFertilization && rng.chance(secondFertilizationProb)) {
+      ov.extraEmbryos++;
+      count(ctx.state, `secondFertilization:${mother.templateId}`);
+    }
   }
 }
 

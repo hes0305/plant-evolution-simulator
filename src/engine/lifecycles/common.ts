@@ -3,6 +3,7 @@ import type { Ctx } from '../core/context';
 import type { Individual, PropaguleCohort } from '../core/types';
 import type { StagePhysiology } from './types';
 import { realizeMeioticUnit, takeUnits } from '../reproduction/propagules';
+import { mitoticCopy, randomGenome } from '../genetics/genome';
 import { createIndividual, freeSlots, type NewIndividual } from '../organisms/individual';
 import { soilMoistureFraction } from '../environment/world';
 import { SUBSTRATE } from '../core/types';
@@ -62,4 +63,39 @@ export function germinateGametophytes(
 /** Picks a random cell for a founder inside the scenario region, or null. */
 export function cellsOfMembers(ctx: Ctx, cell: number): Individual[] {
   return (ctx.byCell.get(cell) ?? []).filter((m) => m.alive);
+}
+
+/** Establishes up to `max` clonal propagules (gemmae) as new gametophytes with the parent's genome. */
+export function establishClonal(
+  ctx: Ctx, cohort: PropaguleCohort, expected: number, max: number, stage: string,
+  extra: (genome: PropaguleCohort['parentGenome']) => Partial<NewIndividual>,
+): Individual[] {
+  const rng = ctx.rng('establishment');
+  const k = Math.min(rng.poisson(expected), max, freeSlots(ctx, cohort.cell, 'small'), Math.floor(cohort.count));
+  const out: Individual[] = [];
+  const p = ctx.state.params;
+  for (let i = 0; i < k; i++) {
+    takeUnits(cohort, 1);
+    const genome = mitoticCopy(cohort.parentGenome, ctx.rng('clonal'), p.mutationRatePerLocus / 100, p.mutationEffectSD);
+    out.push(createIndividual(ctx, {
+      stage, carbon_gC: 0.002, biomass_gC: 0.01, ...extra(genome),
+      genome, cell: cohort.cell, lineageId: cohort.lineageId, templateId: cohort.templateId, genetId: cohort.parentGenetId,
+      motherId: cohort.parentId, fatherId: null, originEvent: 'clonal', via: 'clonal',
+      generationIndex: cohort.parentGenerationIndex, lineageZygoteTick: cohort.parentZygoteTick,
+    }));
+  }
+  return out;
+}
+
+/** Number of living individuals of a template and phase in a cell. */
+export function countInCell(ctx: Ctx, cell: number, templateId: string, phase?: 'gametophyte' | 'sporophyte'): number {
+  let n = 0;
+  for (const m of ctx.byCell.get(cell) ?? []) if (m.alive && m.templateId === templateId && (!phase || m.phase === phase)) n++;
+  return n;
+}
+
+/** Founder genome of the right ploidy for a stage of a lineage. */
+export function founderGenome(ctx: Ctx, lineage: { sporophytePloidy: number }, phase: 'gametophyte' | 'sporophyte', sexAlleles?: number[]) {
+  const P = phase === 'sporophyte' ? lineage.sporophytePloidy : lineage.sporophytePloidy / 2;
+  return randomGenome(ctx.rng('founders'), P, sexAlleles);
 }

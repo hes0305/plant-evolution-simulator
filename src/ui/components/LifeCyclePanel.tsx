@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { type SimState, type TemplateId, TEMPLATES, TEMPLATE_ORDER } from '../../engine';
+import { type SimState, type TemplateId, TEMPLATES, TEMPLATE_ORDER, CLADE_ORDER, CLADE_LABEL } from '../../engine';
 import { drawLegendGlyph } from '../../rendering/worldRenderer';
 
 function Glyph({ templateId, stageId }: { templateId: TemplateId; stageId: string }) {
@@ -8,7 +8,7 @@ function Glyph({ templateId, stageId }: { templateId: TemplateId; stageId: strin
   return <canvas ref={ref} width={18} height={18} className="glyph" />;
 }
 
-const PLOIDY_TEXT = { 'P/2': 'P/2 (haploid, n)', P: 'P (diploid, 2n)' } as const;
+const PLOIDY_TEXT = { 'P/2': 'P/2 (n)', P: 'P (2n)' } as const;
 const DELIVERY_TEXT = {
   waterFilmSperm: 'flagellated sperm swimming in a water film',
   pollenTubeSiphonogamy: 'pollen tube carrying non-motile sperm',
@@ -36,9 +36,13 @@ export function LifeCyclePanel({ sim, hidden, onToggleHidden, introduce, onIntro
   }
   return (
     <div className="panel lifecycles">
-      <p className="muted small">Starter test organisms, one per major group. They are modern lineages, not ancestors of one another. P is the sporophyte's ploidy (2 in these diploid lineages).</p>
-      {TEMPLATE_ORDER.map((id) => {
+      <p className="muted small">Fourteen test organisms in five clades. They are modern lineages, not ancestors of one another, and each clade's life cycle is declared separately. P is the sporophyte's ploidy (2 unless a lineage was founded as a polyploid); gametophytes carry P/2.</p>
+      {CLADE_ORDER.map((clade) => (
+        <div key={clade} className="clade">
+          <h2 className="clade-title">{CLADE_LABEL[clade]}</h2>
+      {TEMPLATE_ORDER.filter((id) => TEMPLATES[id].clade === clade).map((id) => {
         const t = TEMPLATES[id];
+        const lin = sim.lineages.filter((l) => l.templateId === id);
         return (
           <section key={id} className="tpl">
             <div className="row">
@@ -49,7 +53,7 @@ export function LifeCyclePanel({ sim, hidden, onToggleHidden, introduce, onIntro
                 {introduce === id ? 'Cancel' : 'Introduce'}
               </button>
             </div>
-            <div className="muted small">{t.modeledOn}. Dominant phase: {t.dominantPhase}. {t.sporeSystem}; {t.seedHabit ? 'seed plant' : 'free-sporing'}; male gametes by {DELIVERY_TEXT[t.maleGameteDelivery]}; {t.fertilization} fertilization; {t.sexSystem}{t.pollinationVector ? `; ${t.pollinationVector} pollination` : ''}.</div>
+            <div className="muted small">{t.modeledOn}. Dominant phase: {t.dominantPhase}. {t.sporeSystem}; {t.seedHabit ? 'seed plant' : 'free-sporing'}; male gametes by {DELIVERY_TEXT[t.maleGameteDelivery]}; {t.fertilization} fertilization; {t.sexSystem}{t.pollinationVector ? `; ${t.pollinationVector} pollination` : ''}{t.selfIncompatibility ? '; gametophytic self-incompatibility' : ''}{t.gnetaleanSecondFertilization ? '; second fertilization makes an extra zygote' : ''}.{lin.length > 0 ? ` Lineage ploidy: ${lin.map((l) => `${l.sporophytePloidy}x`).join(', ')}.` : ''}</div>
             <table className="grid stages">
               <thead><tr><th /><th>Stage</th><th>Phase</th><th>Ploidy</th><th>Lifestyle</th><th>Now</th></tr></thead>
               <tbody>
@@ -65,7 +69,7 @@ export function LifeCyclePanel({ sim, hidden, onToggleHidden, introduce, onIntro
                 ))}
                 {t.cohortKinds.map((k) => (
                   <tr key={k} title="Propagule units in the bank (cohorts; genotypes drawn at establishment)">
-                    <td /><td>{k} bank</td><td>{k === 'pollen' ? 'gametophyte' : 'spore'}</td><td>P/2 (haploid, n)</td><td>cohort</td>
+                    <td /><td>{k} bank</td><td>{k === 'pollen' ? 'gametophyte' : k === 'gemma' ? 'gametophyte (clonal)' : 'spore'}</td><td>P/2 (n)</td><td>cohort</td>
                     <td className="num">{(bank[id]?.[k] ?? 0).toLocaleString()}</td>
                   </tr>
                 ))}
@@ -80,6 +84,8 @@ export function LifeCyclePanel({ sim, hidden, onToggleHidden, introduce, onIntro
           </section>
         );
       })}
+        </div>
+      ))}
     </div>
   );
 }

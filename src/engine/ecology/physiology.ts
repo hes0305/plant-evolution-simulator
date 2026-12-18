@@ -2,7 +2,8 @@
  * Daily carbon and water physiology [A] (design spec section 3.3).
  *
  * Carbon gain = photosynthetic area x maximum rate x light response x temperature response x water
- * response x (1 + 0.2 x vigour). Limitation is multiplicative, not additive, so no single favourable
+ * response x (1 + 0.2 x vigour), where vigour is the phase-specific vigour gene.
+ * Mycoheterotrophic stages (clubmoss gametophytes) gain carbon from the soil fungus instead. Limitation is multiplicative, not additive, so no single favourable
  * factor compensates for a missing one. Light reaching an individual is attenuated by the leaf area
  * of taller individuals in the same cell (Beer–Lambert, k = canopyExtinctionK).
  * Respiration = biomass x resp_d x Q10^((T - 15)/10), Q10 = 2.
@@ -27,6 +28,15 @@ export function tempResponse(t: number, base: number, opt: number, max = 35): nu
 export function isHydrated(ctx: Ctx, ind: Individual): boolean {
   const L = ctx.state.world.layers;
   return L.film[ind.cell] > 0.15 || (L.substrate[ind.cell] === 0 && soilMoistureFraction(ctx.state.world, ind.cell) > 0.55);
+}
+
+/**
+ * Heritable vigour multiplier. Vigour genes are phase-specific: sporophytes express `vigour`,
+ * gametophytes `gametophyteVigour` (the other is 0 in that phase; see genetics/genome.ts).
+ */
+export function vigourFactor(ind: Individual): number {
+  const v = ind.phase === 'gametophyte' ? (ind.traits.gametophyteVigour ?? 0) : (ind.traits.vigour ?? 0);
+  return Math.max(0.2, 1 + 0.2 * v);
 }
 
 export function physiologyPhase(ctx: Ctx): void {
@@ -83,7 +93,11 @@ export function physiologyPhase(ctx: Ctx): void {
       let gain = 0;
       if (sd.photosynthetic && !dormant) {
         const lightF = light / (light + 10);
-        gain = ind.size.leafArea_m2 * ph.maxGain_gC_m2_d * lightF * tF * waterF * Math.max(0.2, 1 + 0.2 * (ind.traits.vigour ?? 0));
+        gain = ind.size.leafArea_m2 * ph.maxGain_gC_m2_d * lightF * tF * waterF * vigourFactor(ind);
+      } else if (sd.mycoheterotrophic && !dormant) {
+        // Subterranean gametophyte fed by its mycorrhizal fungus [A]: maxGain is per gram of biomass
+        // at full soil inoculum; the gain scales with the local inoculum and temperature.
+        gain = ind.size.biomass_gC * ph.maxGain_gC_m2_d * L.mycorrhiza[ind.cell] * tF * vigourFactor(ind);
       }
       const resp = ind.size.biomass_gC * ph.resp_d * q10 * (dormant ? 0.1 : 1);
       ind.resources.carbon_gC += gain - resp;

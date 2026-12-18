@@ -1,10 +1,12 @@
-# Plant Evolution Simulator — stage 1 foundation
+# Plant Evolution Simulator — stage 2: lineage-specific life cycles
 
 An individual-based, spatially explicit plant life-cycle simulator that runs in a modern browser,
-with no server, account or API key. This is stage 1 of the roadmap in the design spec
-("Plant evolution simulator: biological and technical design"): the application scaffold, the
-deterministic engine, the world and clock, five starter organisms with correct alternation of
-generations, the playable controls, and save/load.
+with no server, account or API key. Stage 1 of the roadmap in the design spec
+("Plant evolution simulator: biological and technical design") built the scaffold, the
+deterministic engine, the world and clock, the playable controls and save/load. Stage 2 (this
+version, 0.2.0) adds lineage-specific life cycles: 14 test organisms across bryophytes,
+lycophytes, ferns, gymnosperms and angiosperms, each with its own declared stages, ploidy and
+reproductive biology (see docs/biological-model.md §6).
 
 ## Run it locally
 
@@ -56,7 +58,7 @@ src/
     core/              types, params, seeded RNG, calendar, pipeline, context, events, hash
     environment/       world grid and patches, weather generator, hydrology and water film
     organisms/         individual creation, stage changes, deaths
-    lifecycles/        one module per starter template + shared helpers and registry
+    lifecycles/        clade modules and template factories + shared helpers and registry
     genetics/          genome, meiosis, syngamy, mitotic copies, trait expression
     ecology/           physiology (carbon, water, light), mortality, census
     reproduction/      water-film fertilization, seed-plant pollination and seeds, propagules, dispersal, recruitment

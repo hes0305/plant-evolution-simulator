@@ -5,7 +5,7 @@
  * (see setStage in organisms/individual.ts), so a template cannot silently skip alternation of
  * generations.
  */
-import type { CohortKind, Individual, Phase, PropaguleCohort, TemplateId, Clade, Genome } from '../core/types';
+import type { CohortKind, Individual, Phase, PropaguleCohort, TemplateId, Clade, Genome, LineageRecord } from '../core/types';
 import type { Ctx } from '../core/context';
 
 export type TransitionAction =
@@ -57,6 +57,8 @@ export interface StageDef {
   ploidy: 'P' | 'P/2';
   lifestyle: Lifestyle;
   photosynthetic: boolean;
+  /** Subterranean, non-photosynthetic stage fed by a mycorrhizal fungus (carbon gain scales with the soil inoculum). */
+  mycoheterotrophic?: boolean;
   /** Hydration follows the water film and surface moisture (bryophyte gametophytes, fern prothalli). */
   poikilohydric: boolean;
   /** Occupies a 'small' (gametophyte-sized) or 'large' (sporophyte plant) slot in the cell, or a seed slot. */
@@ -86,6 +88,10 @@ export interface LifeCycleTemplate {
   seedHabit: boolean;
   maleGameteDelivery: 'waterFilmSperm' | 'pollenTubeSiphonogamy' | 'pollenTubeMotileSperm';
   fertilization: 'single' | 'double';
+  /** Ephedra-type gnetalean second fertilization (second sperm + ventral canal nucleus -> extra zygote). */
+  gnetaleanSecondFertilization?: boolean;
+  /** Gametophytic self-incompatibility: pollen whose S allele matches either pistil allele is rejected. */
+  selfIncompatibility?: 'gametophytic';
   sexSystem: string;
   pollinationVector?: 'wind' | 'animal';
   stages: StageDef[];
@@ -96,7 +102,11 @@ export interface LifeCycleTemplate {
   /** Biological notes with evidence tags, shown in the reference panel. */
   notes: string[];
 
-  makeFounder(ctx: Ctx, cell: number): void;
+  /** Stage that founders start in (their slot decides placement). */
+  founderStage: string;
+  /** Free water needed by swimming sperm: a surface film (default) or wet soil (subterranean gametophytes). */
+  fertilizationWater?: 'film' | 'soilWater';
+  makeFounder(ctx: Ctx, cell: number, lineage: LineageRecord): void;
   /** Development phase: stage transitions driven by guards. */
   develop(ctx: Ctx, ind: Individual): void;
   /** Reproduction phase: sporogenesis, gamete organ maturation, ovule/pollen production, seed release, clonal growth. */

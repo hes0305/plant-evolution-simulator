@@ -5,7 +5,7 @@ export * from './core/params';
 export * from './core/rng';
 export { createSimulation, step, runTicks, runUntil, advanceSeason, advanceYear, queueCommand, PIPELINE, defaultTemplateParams, createContext } from './core/simulation';
 export { stateHash, canonicalJSON } from './core/hash';
-export { TEMPLATES, TEMPLATE_ORDER } from './lifecycles/registry';
+export { TEMPLATES, TEMPLATE_ORDER, CLADE_ORDER, CLADE_LABEL } from './lifecycles/registry';
 export type { LifeCycleTemplate, StageDef, TransitionDef } from './lifecycles/types';
 export { meanGenerationTime_d } from './speciation/lineages';
 export { takeCensus } from './ecology/census';

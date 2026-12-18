@@ -10,9 +10,10 @@
 import type { Individual, LineageRecord, SimState, TemplateId } from '../core/types';
 import { logEvent } from '../core/events';
 
-export function createLineage(state: SimState, templateId: TemplateId, name: string): LineageRecord {
+export function createLineage(state: SimState, templateId: TemplateId, name: string, sporophytePloidy = 2): LineageRecord {
+  if (sporophytePloidy < 2 || sporophytePloidy % 2 !== 0) throw new Error('sporophyte ploidy must be even and >= 2');
   const rec: LineageRecord = {
-    id: state.nextId++, templateId, name, founderTick: state.tick, extinctTick: null,
+    id: state.nextId++, templateId, name, sporophytePloidy, founderTick: state.tick, extinctTick: null,
     zygotes: 0, intervalSum_d: 0, intervalCount: 0, maxGenerationIndex: 0,
   };
   state.lineages.push(rec);

@@ -27,7 +27,7 @@ export function App() {
   return (
     <div className="app">
       <header>
-        <h1>Plant Evolution Simulator <span className="muted small">stage 1 foundation</span></h1>
+        <h1>Plant Evolution Simulator <span className="muted small">stage 2: lineage life cycles</span></h1>
         <Controls
           mode={s.mode} busy={s.busy} speed={s.speed} seed={s.sim.seed}
           onStart={s.start} onPause={s.pause} onStep={s.stepOnce} onSeason={s.advanceSeason} onYear={s.advanceYear}

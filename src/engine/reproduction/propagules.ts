@@ -15,6 +15,7 @@ export function releaseCohort(
   const n = Math.floor(units);
   if (n < 1) return null;
   if (parent.phase !== 'sporophyte' && kind !== 'gemma') throw new Error(`${kind} must be released by a sporophyte (meiosis), not a ${parent.phase}`);
+  if (kind === 'gemma' && parent.phase !== 'gametophyte') throw new Error('gemmae are made by gametophytes');
   const cohort: PropaguleCohort = {
     id: ctx.state.nextId++,
     kind,
@@ -22,6 +23,7 @@ export function releaseCohort(
     lineageId: parent.lineageId,
     parentId: parent.id,
     parentGenome: cloneGenome(parent.genome),
+    parentGenetId: parent.genetId,
     parentGenerationIndex: parent.generationIndex,
     parentZygoteTick: parent.lineageZygoteTick,
     ploidy: kind === 'gemma' ? parent.ploidy : parent.ploidy / 2,

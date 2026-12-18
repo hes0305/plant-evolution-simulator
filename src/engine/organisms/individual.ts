@@ -56,7 +56,9 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
   const sd = tpl.stages.find((s) => s.id === n.stage);
   if (!sd) throw new Error(`template ${n.templateId} has no stage ${n.stage}`);
   const P = ploidyOf(n.genome);
-  const expected = sd.ploidy === 'P' ? 2 : 1; // diploid lineages only in this stage
+  // Ploidy rule relative to the lineage's sporophyte ploidy (2 in diploid lineages, 4 in tetraploids).
+  const lineageP = ctx.state.lineages.find((l) => l.id === n.lineageId)?.sporophytePloidy ?? 2;
+  const expected = sd.ploidy === 'P' ? lineageP : lineageP / 2;
   if (P !== expected) throw new Error(`${n.templateId}/${n.stage} must have ploidy ${expected}, got ${P}`);
   if (n.via !== 'founder' && !tpl.transitions.some((t) => t.to === n.stage && t.action === n.via)) {
     throw new Error(`undeclared creation ${n.templateId}: ${n.via} -> ${n.stage}`);
@@ -82,7 +84,7 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
     pos: n.pos ?? [round3(rng.range(0.05, 0.95) * state.world.cellSize_m), round3(rng.range(0.05, 0.95) * state.world.cellSize_m)],
     hostId: n.hostId ?? null,
     genome: n.genome,
-    traits: expressTraits(n.genome),
+    traits: expressTraits(n.genome, sd.phase),
     resources: { carbon_gC: n.carbon_gC },
     size: { biomass_gC: n.biomass_gC, height_m: 0, leafArea_m2: 0 },
     health: { stress: 0, dormant: false, dryDays: 0 },

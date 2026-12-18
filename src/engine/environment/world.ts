@@ -62,6 +62,7 @@ export function createWorld(sc: ScenarioSettings, rng: Rng): World {
     filmHours: new Array(n).fill(0),
     leafArea_m2: new Array(n).fill(0),
     pollinators: new Array(n).fill(0),
+    mycorrhiza: new Array(n).fill(0),
   };
 
   for (let y = 0; y < height; y++) {
@@ -91,6 +92,14 @@ export function createWorld(sc: ScenarioSettings, rng: Rng): World {
       L.whc_mm[c] = substrate === SUBSTRATE.rock ? 6 : Math.round(45 + 70 * L.wetness[c]);
       L.soilWater_mm[c] = Math.round(L.whc_mm[c] * 0.6 * 10) / 10;
     }
+  }
+
+  // Mycorrhizal soil inoculum 0..1 [A]: a static field, highest under woodland, low on rock. It
+  // gates germination and feeds the subterranean, mycoheterotrophic clubmoss gametophyte.
+  const MYC: Record<PatchKind, number> = { woodland: 0.8, meadow: 0.4, wetHollow: 0.3, rockOutcrop: 0.1 };
+  for (let c = 0; c < n; c++) {
+    const base = L.substrate[c] === SUBSTRATE.rock ? 0.05 : MYC[patches[L.patchId[c]].kind];
+    L.mycorrhiza[c] = Math.round(clamp01(base + rng.range(-0.15, 0.15)) * 1000) / 1000;
   }
 
   return { width, height, cellSize_m: sc.cellSize_m, latitude_deg: sc.latitude_deg, patches, layers: L };

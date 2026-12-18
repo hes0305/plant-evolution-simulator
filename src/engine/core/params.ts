@@ -5,7 +5,7 @@
  */
 import type { TemplateId } from './types';
 
-export const SIM_VERSION = '0.1.0';
+export const SIM_VERSION = '0.2.0';
 export const SCHEMA_VERSION = 1;
 
 export interface FounderSpec {
@@ -14,6 +14,8 @@ export interface FounderSpec {
   count: number;
   /** Optional rectangle (cell coordinates, inclusive) to place founders in; whole world if absent. */
   region?: { x0: number; y0: number; x1: number; y1: number };
+  /** Sporophyte ploidy of the founding lineage (even, >= 2; default 2). Gametophytes carry half. */
+  ploidy?: number;
 }
 
 export interface ScenarioSettings {
@@ -67,8 +69,11 @@ export interface SimParams {
   maxIndividuals: number;
   maxSporophytesPerCell: number;
   maxGametophytesPerCell: number;
+  /** Soil-moisture fraction needed for sperm to swim to subterranean gametophytes. */
+  soilWaterFertilization: number;
   maxSeedsPerCell: number;
-  maxCohortsPerCell: number;
+  /** Propagule cohorts kept per cell for each template and propagule kind (largest kept). */
+  maxCohortsPerCellPerKind: number;
   /** Events kept in the rolling log. */
   eventLogLength: number;
   /** Census records kept. */
@@ -98,6 +103,7 @@ export function defaultParams(): SimParams {
     seepage_mm_d: 4,
     filmThreshold: 0.5,
     filmMinHours: 2,
+    soilWaterFertilization: 0.6,
     censusInterval: 30,
     mutationRatePerLocus: 1e-3,
     mutationEffectSD: 0.05,
@@ -105,7 +111,7 @@ export function defaultParams(): SimParams {
     maxSporophytesPerCell: 4,
     maxGametophytesPerCell: 6,
     maxSeedsPerCell: 6,
-    maxCohortsPerCell: 6,
+    maxCohortsPerCellPerKind: 2,
     eventLogLength: 400,
     censusLength: 1200,
   };
@@ -114,18 +120,28 @@ export function defaultParams(): SimParams {
 /** The default demonstration scenario: every starter organism placed in suitable habitat. */
 export function defaultScenario(): ScenarioSettings {
   return {
-    name: 'Five-lineage demonstration meadow',
+    name: 'Fourteen-lineage demonstration landscape',
     width: 48,
     height: 32,
     cellSize_m: 1,
     latitude_deg: 45,
     patchCount: 14,
+    // Dry, open ground is at the top (low y), wet ground at the bottom (high y).
     founders: [
-      { templateId: 'moss', count: 30, region: { x0: 0, y0: 16, x1: 47, y1: 31 } },
-      { templateId: 'selaginella', count: 40, region: { x0: 0, y0: 20, x1: 30, y1: 31 } },
-      { templateId: 'fern', count: 30, region: { x0: 0, y0: 14, x1: 24, y1: 31 } },
-      { templateId: 'conifer', count: 14, region: { x0: 0, y0: 3, x1: 47, y1: 20 } },
-      { templateId: 'annualHerb', count: 60, region: { x0: 16, y0: 0, x1: 47, y1: 20 } },
+      { templateId: 'moss', count: 20, region: { x0: 0, y0: 16, x1: 47, y1: 31 } },
+      { templateId: 'liverwort', count: 14, region: { x0: 0, y0: 20, x1: 47, y1: 31 } },
+      { templateId: 'hornwort', count: 14, region: { x0: 0, y0: 18, x1: 47, y1: 31 } },
+      { templateId: 'clubmoss', count: 16, region: { x0: 0, y0: 8, x1: 47, y1: 31 } },
+      { templateId: 'selaginella', count: 32, region: { x0: 0, y0: 18, x1: 30, y1: 31 } },
+      { templateId: 'fern', count: 18, region: { x0: 0, y0: 14, x1: 24, y1: 31 } },
+      { templateId: 'waterFern', count: 14, region: { x0: 0, y0: 25, x1: 47, y1: 31 } },
+      { templateId: 'conifer', count: 10, region: { x0: 0, y0: 3, x1: 47, y1: 20 } },
+      { templateId: 'cycad', count: 10, region: { x0: 0, y0: 0, x1: 30, y1: 14 } },
+      { templateId: 'ginkgo', count: 10, region: { x0: 0, y0: 4, x1: 47, y1: 22 } },
+      { templateId: 'ephedra', count: 12, region: { x0: 20, y0: 0, x1: 47, y1: 10 } },
+      { templateId: 'annualHerb', count: 40, region: { x0: 16, y0: 0, x1: 47, y1: 20 } },
+      { templateId: 'perennialHerb', count: 16, region: { x0: 16, y0: 2, x1: 47, y1: 24 } },
+      { templateId: 'windShrub', count: 12, region: { x0: 0, y0: 20, x1: 47, y1: 31 } },
     ],
   };
 }

@@ -1,4 +1,4 @@
-# Biological model guide (stage 1)
+# Biological model guide (stage 2: lineage-specific life cycles, simulator 0.2.0)
 
 Evidence tags, as in the design spec and in the app's Model tab:
 **[E]** established biology (textbook or review consensus); **[A]** model abstraction chosen for
@@ -27,7 +27,11 @@ parameters and conditions and are not calibrated to real species.
   an id, lineage, genet, phase, stage, ploidy, mother and father ids, origin event, birth tick, cell
   and position, host (if attached), genome, expressed traits, carbon pool, size, health,
   reproductive state, lineage generation index and a capped life history.
-* Gametophytes carry P/2 chromosome sets and sporophytes P (P = 2 in all starter lineages).
+* Gametophytes carry P/2 chromosome sets and sporophytes P. P is a property of the **lineage**
+  (`LineageRecord.sporophytePloidy`, even, ≥ 2; default 2). A scenario can found a polyploid lineage
+  (`FounderSpec.ploidy`, e.g. 4): its gametophytes, spores and pollen are then 2x, its sporophytes 4x
+  and an angiosperm's endosperm 6x. Meiosis of a polyploid draws P/2 of the P sets at each locus
+  independently (polysomic inheritance [A]; real allopolyploids are often disomic).
   Exactly four actions change ploidy or genetic identity: **meiosis** (P → P/2: spores, micro- and
   megaspores, pollen, the megaspore that forms an ovule's female gametophyte), **mitotic
   gametogenesis** (P/2 → P/2 gametes), **syngamy** (P/2 + P/2 → P) and **clonal propagation** (no
@@ -35,18 +39,24 @@ parameters and conditions and are not calibrated to real species.
 * **Simplified [A]:** spores and pollen are cohorts (packets) with genotypes drawn only when a unit
   establishes or fertilizes. Seed-plant female gametophytes live in ovule records on the parent
   sporophyte, never as free agents (they are never free-living [E]).
-* **Not yet modeled:** polyploidy, unreduced gametes, apomixis and apogamy (Prompts 3, 4, 8).
+* **Not yet modeled:** origin of polyploids within a run (unreduced gametes), mixed-ploidy crosses, apomixis and apogamy (Prompts 4, 8).
 
 ## 3. Genetics (minimal in this stage)
 
-* **Modeled:** 9 loci per chromosome set: 4 quantitative trait loci (`vigour`, `droughtTolerance`,
-  `reproEffort`, `phenologyShift`), 1 U/V sex-determining region, 4 neutral markers. Meiosis
+* **Modeled:** 11 loci per chromosome set: 5 quantitative trait loci (`vigour`,
+  `gametophyteVigour`, `droughtTolerance`, `reproEffort`, `phenologyShift`), 1 sex-determining
+  region (`sexUV`: U/V in dioicous bryophytes; X/Y in dioecious seed plants, XY male), 1 S-locus
+  (`sLocus`, 24 alleles, used by gametophytic self-incompatibility) and 4 neutral markers.
+* **Phase-specific expression [E in principle, A in detail]:** each locus declares the phases that
+  express it (`expressedIn`). `vigour` and `droughtTolerance` act only in sporophytes,
+  `gametophyteVigour` only in gametophytes, `reproEffort` and `phenologyShift` in both. A locus not
+  expressed in a phase reads as 0 there, so selection on gametophytes and sporophytes can differ. Meiosis
   draws, for each locus independently, P/2 of the P parental alleles (segregation and independent
   assortment [E]). Mutation: per locus per meiosis, `mutationRatePerLocus` = 1e-3 (range 0 to 1e-2),
   Gaussian effect SD 0.05 trait units [S: accelerated for playability]. Mitotic mutation in clonal
   ramets is 1/100 of that, and 1e-5 in gametes.
 * **Expression [A]:** additive mean of allele values across sets. Trait effects: carbon gain ×
-  (1 + 0.2 × vigour); wilting point − 0.05 × droughtTolerance; propagule output × (1 + 0.25 ×
+  (1 + 0.2 × the phase's vigour gene); wilting point − 0.05 × droughtTolerance; propagule output × (1 + 0.25 ×
   reproEffort); reproductive timing shifted by 5 × phenologyShift days.
 * **Simplified:** all loci unlinked, no dominance, no epistasis, no pleiotropy, no regulatory network.
   These are Prompt 4. Haploid gametophytes therefore already express every allele they carry, which
@@ -87,76 +97,152 @@ parameters and conditions and are not calibrated to real species.
 * **Crowding [A]:** per-cell slots: 6 gametophyte-sized, 4 sporophyte plants, 6 seeds, at most 2
   moss gametophytes; 12,000 individuals in total.
 
-## 6. Starter organisms
+## 6. Lineage templates (14 test organisms in 5 clades)
 
 These are test organisms, each loosely modeled on one modern lineage. They are not a species catalog
-and not an ancestral ladder.
+and not an ancestral ladder. The framework is shared; the stage sequences are not. Each template
+declares its own stages (phase, ploidy P or P/2, lifestyle: free-living, attached, endosporic or
+seed) and its own allowed transitions, and the engine refuses any other change. Four factories
+build the templates: `bryophyteTemplate`, `homosporous` and `heterosporous` (free-sporing vascular
+plants), and `seedPlantTemplate` (perennial seed plants); the annual herb is written out separately.
 
-### Moss (bryophyte; dioicous acrocarpous moss)
+| Clade | Template | Dominant phase | Spores | Sexual system | Male gametes | Notable lineage feature |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bryophyte | Moss | gametophyte (n) | homosporous | dioicous (U/V) | swimming sperm, surface film | protonema; capsule ripens next spring; fragmentation |
+| Bryophyte | Liverwort | gametophyte (n) | homosporous | dioicous (U/V) | swimming sperm, surface film | thallus; gemmae (clonal propagules) |
+| Bryophyte | Hornwort | gametophyte (n) | homosporous | monoicous | swimming sperm, surface film | green horn sporophyte, progressive spore release |
+| Lycophyte | Clubmoss | sporophyte | homosporous | bisexual gametophyte | swimming sperm, wet soil | subterranean mycoheterotrophic gametophyte |
+| Lycophyte | Spikemoss | sporophyte | heterosporous | sex by spore size | swimming sperm, surface film | endosporic gametophytes, strobili |
+| Fern | Fern | sporophyte | homosporous | antheridiogen (bisexual or male) | swimming sperm, surface film | free-living prothallus, sori |
+| Fern | Water fern | sporophyte | heterosporous | sex by spore size | swimming sperm, surface film | sporocarps open only when flooded |
+| Gymnosperm | Conifer | sporophyte | heterosporous | monoecious | siphonogamy | wind pollination |
+| Gymnosperm | Cycad | sporophyte | heterosporous | dioecious (XY) | motile sperm released in the ovule | insect (beetle) pollination, fleshy seed |
+| Gymnosperm | Ginkgo | sporophyte | heterosporous | dioecious (XY) | motile sperm released in the ovule | wind pollination, fleshy seed coat |
+| Gymnosperm | Ephedra | sporophyte | heterosporous | dioecious (XY) | siphonogamy | second fertilization gives an extra zygote |
+| Angiosperm | Annual herb | sporophyte | heterosporous | hermaphrodite, self-compatible | siphonogamy | double fertilization; annual, mixed mating |
+| Angiosperm | Perennial herb | sporophyte | heterosporous | hermaphrodite, gametophytic SI | siphonogamy | iteroparous; bird-dispersed berries |
+| Angiosperm | Wind shrub | sporophyte | heterosporous | dioecious (XY) | siphonogamy | wind pollination; short-lived plumed seeds |
 
-spore (P/2) → protonema → gametophore (dominant, long-lived, free-living) → antheridia or archegonia
-(late summer to autumn window) → sperm swims in the water film → sporophyte (P), attached to and fed
-by the female gametophore → capsule ripens the next spring → meiosis → spores (wind, 10 m mean) →
-sporophyte dies; gametophore persists. Fragmentation makes clonal ramets.
-[E] dominant haploid gametophyte, dependent attached sporophyte, water-dependent fertilization, U/V
-sex chromosomes segregating 1:1 at meiosis (Božović et al. 2024). [A] one sporophyte per female at a
-time; founders are small four-shoot turfs of both sexes.
+### 6.1 Bryophytes [E core: Shaw et al. 2011; Božović et al. 2024]
 
-### Spikemoss (lycophyte; heterosporous, Selaginella-like)
+Shared: the haploid gametophyte is the dominant, free-living, photosynthetic and poikilohydric phase
+(active only while hydrated). Antheridia and archegonia form by mitosis in a seasonal window;
+flagellated sperm swim through a surface water film (film index ≥ `filmThreshold` 0.5 for at least
+`filmMinHours` 2 h; same cell only). The zygote grows into a sporophyte (P) that stays attached to the
+maternal gametophyte and draws carbon from it (host transfer up to 25% of host reserves per day);
+if the gametophyte dies, the attached sporophyte dies. Spores form by meiosis in the
+capsule/sporangium and disperse on the wind; a spore germinates into a juvenile gametophyte.
+Dioicous lineages carry a U/V region that segregates 1:1 at meiosis. Monoicous gametophytes can self
+(intragametophytic selfing), which gives a sporophyte homozygous at every locus.
 
-sporophyte (P; juvenile, then fertile with strobili) → once a year in summer, microspores (≈1.5 m)
-and megaspores (≈0.5 m) by meiosis → endosporic male and female gametophytes (P/2) on spore reserves
-→ sperm swims in the water film → young sporophyte attached to the megagametophyte → independent
-sporophyte (the megagametophyte is spent). Rhizome ramets.
-[E] heterospory and endosporic gametophytes in Selaginellaceae (PPG I 2016). Not yet: homosporous
-Lycopodiaceae with subterranean mycorrhizal gametophytes (Prompt 3).
+* **Moss** (dioicous acrocarpous moss): spore → protonema → gametophore → sporophyte; capsule matures
+  after ≥ 120 d and only in spring, releases spores (10 m mean) and dies; fragmentation ramets;
+  at most 2 shoots per cell of each moss [A].
+* **Liverwort** (dioicous thalloid liverwort, Marchantia-like): spore → sporeling → thallus.
+  Gemmae: thalli release clonal gemma cohorts (0.4 m kernel, splash) that establish as new thalli
+  with the parent's genome and genet id, by mitosis [E: gemma cups of Marchantia]. The sporophyte is
+  short-lived: capsule after 50 d, releases spores 3 d later.
+* **Hornwort** (monoicous): the embryo becomes a green horn sporophyte with stomata and a basal
+  meristem that photosynthesizes partly for itself but stays attached; it releases a small spore
+  cohort every 7 d until 150 d [E: progressive release from a basal meristem; Villarreal and Renner
+  2013 report that about 40% of hornwort species are dioicous, so monoicy is the majority].
+* Not modeled [A]: rhizoids and water conduction, sporophyte seta elongation timing, sex-ratio bias,
+  dwarf males, sperm-dispersing microarthropods, bryophyte spores are not pollen and water-film
+  sperm transfer is not hydrophily.
 
-### Fern (homosporous leptosporangiate fern)
+### 6.2 Lycophytes [PPG I 2016]
 
-sporophyte (P) → spores by meiosis in summer (wind, 15 m mean) → free-living green prothallus (P/2) →
-sex by antheridiogen: a prothallus maturing beside an established bisexual prothallus becomes male,
-otherwise bisexual (Atallah and Banks 2015) → water-film fertilization, including intragametophytic
-selfing that gives a sporophyte homozygous at every locus [E] → young sporophyte attached to the
-prothallus, which dies when the sporophyte becomes independent. Rhizome ramets.
-[A] antheridiogen is a same-cell rule, not a diffusing field yet.
+* **Clubmoss** (homosporous Lycopodiaceae): sporophyte with strobili releases spores in summer.
+  A spore germinates only on soil with mycorrhizal inoculum ≥ `mycorrhizaThreshold` 0.5 and soil
+  moisture ≥ 0.3; otherwise the bank waits (counter `germinationBlockedNoFungus`). The gametophyte
+  is subterranean, non-photosynthetic and **mycoheterotrophic**: its carbon gain per day =
+  biomass × 0.03 × local inoculum × temperature response [A]. It matures after 300 active days [S:
+  years in nature], is bisexual, and its sperm swim through wet soil (soil moisture fraction ≥
+  `soilWaterFertilization` 0.6) rather than a surface film. The gametophyte persists after its
+  sporophyte becomes independent.
+* **Spikemoss** (heterosporous Selaginella-like): microspores (≈1.5 m) and megaspores (≈0.5 m) by
+  meiosis in strobili → endosporic male and female gametophytes living on spore reserves → water-film
+  fertilization → young sporophyte attached to the megagametophyte → independent sporophyte.
+* Not modeled: Isoetes, ligules, Huperzia gemmae, fungal partner identity.
 
-### Conifer (gymnosperm; monoecious, wind-pollinated, Cupressaceae-like timing)
+### 6.3 Ferns
 
-seed → seedling → sapling → coning tree (after a 4-year juvenile period [S]) → in spring, pollen
-cones release pollen (P/2, after meiosis) and ovules form, each with a retained female gametophyte
-(P/2) → wind carries pollen (20 m mean); daily capture by open ovules for 30 days → pollen tube with
-non-motile sperm, single fertilization 30 days after pollination (weeks in many Cupressaceae;
-about a year in Pinus; Breygina et al. 2021) → naked seed 100 days later, nutritive tissue the haploid
-female gametophyte [E] → wind dispersal (12 m) → seed needs 30 chilling days, germinates in spring.
-[A] self-pollen is not distinguished from outcross pollen at capture, so selfing is frequent; no
-pollination drop or inbreeding depression yet.
+* **Fern** (homosporous leptosporangiate): sporangia in sori release spores (15 m mean) → free-living
+  green prothallus → antheridiogen rule (a prothallus maturing beside a mature bisexual prothallus
+  becomes male; Atallah and Banks 2015) → water-film fertilization including intragametophytic
+  selfing → young sporophyte attached to the prothallus, which dies when it becomes independent.
+* **Water fern** (heterosporous Marsileaceae-like): spores are held in hard sporocarps that sit in
+  the bank (10% viability loss per year) and open only in flooded cells (soil moisture ≥ 0.95 or
+  film ≥ 0.6; parameters `floodMoisture`, `floodFilm`). Endosporic male and female gametophytes,
+  water-film fertilization. The sporophyte wilts below 60% soil moisture, restricting it to wet
+  ground. Salvinia and Azolla (floating) are not modeled.
 
-### Annual herb (angiosperm; self-compatible, insect-pollinated, mixed mating)
+### 6.4 Gymnosperms [E: OpenStax Biology 2e 26.2; Norstog and Nicholls 1997]
 
-seed (dormant until 20 chilling days) → seedling → vegetative → flowering on long days (≥ 14.5 h) once
-large enough → ovules with embryo sacs → insect visits from the pollinator field (outcross pollen from
-flowering plants within 3 cells, or self pollen) → at the end of flowering, open ovules self
-autonomously with probability 0.35 → double fertilization: zygote (P) and endosperm (3P/2 = 3x) [E]
-→ fruit, seeds after 30 days (1.5 m dispersal) → the plant dies (annual, semelparous).
-[A] the annual habit is a template setting here; in Prompt 4 it becomes an outcome of heritable
-allocation and phenology.
+Shared (all four): heterosporous; microspores become pollen (reduced male gametophytes, P/2);
+in each ovule one megaspore forms a retained female gametophyte (P/2); the seed is naked and its
+food is the haploid female gametophyte. A tree initiates ovules once a year (number ∝ biomass);
+unpollinated ovules abort after the receptive window. They differ as follows:
+
+* **Conifer**: monoecious; wind pollen cohorts (20 m mean); pollen tube carries non-motile sperm
+  (siphonogamy); fertilization 30 d after pollination [S: Cupressaceae-like; about a year in Pinus].
+* **Cycad**: dioecious (XY [A]); **insect pollination** through the pollinator field (beetles and
+  thrips in nature; Terry et al. 2007); the haustorial pollen tube grows for months and then
+  releases motile multiflagellate sperm into fluid the ovule supplies, so fertilization needs no
+  external water (counter `motileSpermInOvule`); 120 d to fertilization; fleshy seed, animal
+  dispersal; frost-sensitive (adults killed below −14 °C [S]).
+* **Ginkgo**: dioecious, wind-pollinated, motile sperm inside the ovule (Hirase 1896), ≈120 d
+  between pollination and fertilization; fleshy seed coat; seeds drop near the tree.
+* **Ephedra** (gnetophyte): dioecious, wind-pollinated (insect visits also recorded; Bolinder et al.
+  2016), siphonogamy. The second sperm fuses with the ventral canal nucleus with probability 0.9,
+  giving a supernumerary diploid zygote that aborts (Friedman 1990): recorded as
+  `extraEmbryos` on the ovule and seed; no endosperm forms.
+* Not modeled: pollination drops, the year-long Pinus cycle, Gnetum and Welwitschia, cone anatomy,
+  polyembryony beyond the Ephedra count.
+
+### 6.5 Angiosperms
+
+Shared [E]: flowers with stamens (microsporangia) and carpels enclosing ovules; reduced male
+gametophyte (pollen) and embryo sac; pollen tube; **double fertilization**: zygote (P) and endosperm
+(3P/2: 3x in a diploid, 6x in a tetraploid); fruit; seed dormancy broken by winter chilling (except
+the wind shrub); germination.
+
+* **Annual herb**: self-compatible, insect-pollinated, autonomous selfing of leftover ovules (0.35),
+  long-day flowering, semelparous.
+* **Perennial herb**: hermaphrodite, insect-pollinated, iteroparous (flowers each summer from age 2),
+  bird-dispersed berries (15 m). **Gametophytic self-incompatibility**: a pollen grain is rejected
+  when its haploid S allele matches either S allele of the pistil, so selfing and crosses between
+  plants sharing an S allele fail (Takayama and Isogai 2005). Heteroallelic diploid pollen of a
+  polyploid is accepted (competitive interaction; Mable 2004). A rejected grain leaves the ovule open.
+* **Wind shrub**: dioecious (XY; dioecy occurs in about 6% of angiosperm species, Renner 2014),
+  catkin flowers, wind pollen cohorts; plumed seeds released about day 75, short-lived (60 d) and
+  germinating at once on wet ground (no seed bank) [E for Salix/Populus seeds].
+* Not modeled: sporophytic SI, heterostyly, pollinator guilds, nectar, fruit types other than as a
+  dispersal kernel, apomixis.
 
 ## 7. Reproduction rules that keep groups distinct
 
 * Pollination exists only in seed plants. The water-film fertilization routine throws if called for
   a seed plant, and the seed-plant routines throw for free-sporing plants (tested).
 * Spore dispersal is not pollination: spores establish gametophytes; pollen only fertilizes ovules.
-* A water film carrying flagellated sperm is not hydrophily.
-* Selfing (fern intragametophytic selfing, conifer and herb self-pollination) is sexual, recorded as
-  `originEvent: 'selfing'`, and distinct from clonal ramets (`originEvent: 'clonal'`).
+* A water film carrying flagellated sperm is not hydrophily. Motile sperm in cycads and Ginkgo swim
+  only inside the ovule; they do not use the water film.
+* Selfing (bryophyte, clubmoss and fern intragametophytic selfing; conifer and herb self-pollination)
+  is sexual, recorded as `originEvent: 'selfing'`, and distinct from clonal ramets and gemmae
+  (`originEvent: 'clonal'`).
+* Dioecious seed plants: XX plants are female, XY male; pollen carries X or Y, so offspring are
+  about 1:1. A population of one sex sets no seed (tested).
 
 ## 8. Propagule dispersal and banks [A]
 
 Released cohorts split into up to 24 packets; each travels an exponential distance with the
 lineage's kernel mean (5% of packets use 20× the mean, a fat tail), in a random direction or centred
 on the wind direction for wind-dispersed propagules; packets leaving the world are lost. Spore banks
-lose 50% viability per year; pollen is viable for 10 days; seeds have a background hazard while
-dormant. At most 6 cohorts are kept per cell (the largest).
+lose `bankDecay_yr` of viability per year (default 0.5; water-fern sporocarps 0.1); pollen is viable
+for 10 days; seeds have a background hazard while dormant. At most 2 cohorts are kept per cell for
+each lineage and propagule kind (the largest), so abundant moss spores cannot crowd out scarce
+megaspores. Wind pollination by dioecious lineages averages the pollen cloud over a 9 × 9-cell
+neighbourhood (`pollenCloudRadius_cells` 4); the conifer uses its own cell only.
 
 ## Sources
 
@@ -170,8 +256,15 @@ stage are not calibrated against these sources; they inform structure and direct
 * † Grimm et al. (2020). The ODD protocol for describing agent-based and other simulation models: a second update. *JASSS* 23(2): 7.
 * Atallah and Banks (2015). Reproduction and the pheromonal regulation of sex type in fern gametophytes. *Frontiers in Plant Science* 6: 100.
 * Shaw, Szövényi and Shaw (2011). Bryophyte diversity and evolution. *American Journal of Botany* 98(3).
-* Friedman (1990). Double fertilization in Ephedra. *Science* 247.
-* Renner (2014). The relative and absolute frequencies of angiosperm sexual systems. *American Journal of Botany* 101(10).
+* Friedman (1990). Double fertilization in *Ephedra*, a nonflowering seed plant: its bearing on the origin of angiosperms. *Science* 247: 951–954.
+* Terry, Walter, Moore, Roemer and Hull (2007). Odor-mediated push-pull pollination in cycads. *Science* 318: 70.
+* Norstog and Nicholls (1997). *The Biology of the Cycads*. Cornell University Press.
+* Hirase (1896). On the spermatozoid of *Ginkgo biloba* (in Japanese). *Botanical Magazine Tokyo* 10. Ikeno (1896) reported cycad spermatozoids the same year.
+* Villarreal and Renner (2013). Correlates of monoicy and dioicy in hornworts, the apparent sister group to vascular plants. *BMC Evolutionary Biology* 13: 239.
+* Bolinder, Humphreys, Ehrlén, Alexandersson, Ickert-Bond and Rydin (2016). From near extinction to diversification by means of a shift in pollination mechanism in the gymnosperm relict *Ephedra*. *Botanical Journal of the Linnean Society*.
+* Takayama and Isogai (2005). Self-incompatibility in plants. *Annual Review of Plant Biology* 56: 467–489.
+* Mable (2004). Polyploidy and self-compatibility: is there an association? *New Phytologist* 162: 803–811.
+* Renner (2014). The relative and absolute frequencies of angiosperm sexual systems: dioecy, monoecy, gynodioecy, and an updated online database. *American Journal of Botany* 101(10): 1588–1596.
 * Richardson (1981). Stochastic simulation of daily precipitation, temperature, and solar radiation. *Water Resources Research* 17(1).
 * Cooper (1969). The absorption of radiation in solar stills. *Solar Energy* 12: 333–346 (solar declination formula).
 * OpenStax, *Biology 2e*, 26.2 Gymnosperms.

@@ -152,8 +152,9 @@ function applyCommands(ctx: Ctx): void {
   for (const cmd of cmds) {
     if (cmd.type === 'introduce') {
       const tpl = ctx.templates[cmd.templateId];
-      if (!s.lineages.some((l) => l.templateId === cmd.templateId)) createLineage(s, cmd.templateId, `${tpl.label} lineage`);
-      for (let i = 0; i < cmd.count; i++) tpl.makeFounder(ctx, cmd.cell);
+      const lineage = s.lineages.find((l) => l.templateId === cmd.templateId && l.extinctTick === null)
+        ?? createLineage(s, cmd.templateId, `${tpl.label} lineage`);
+      for (let i = 0; i < cmd.count; i++) tpl.makeFounder(ctx, cmd.cell, lineage);
       logEvent(s, { type: 'introduction', templateId: cmd.templateId, level: 'notable', message: `Introduced ${cmd.count} ${tpl.label} founder(s) at cell ${cmd.cell}` });
     }
     s.commandLog.push({ ...cmd, tick: s.tick });
@@ -206,7 +207,9 @@ export function createSimulation(opts: CreateOptions): SimState {
   const fr = ctx.rng('founders');
   for (const f of scenario.founders) {
     const tpl = TEMPLATES[f.templateId];
-    createLineage(state, f.templateId, `${tpl.label} lineage`);
+    const ploidy = f.ploidy ?? 2;
+    const lineage = createLineage(state, f.templateId, ploidy === 2 ? `${tpl.label} lineage` : `${tpl.label} lineage (${ploidy}x)`, ploidy);
+    const slot = tpl.stages.find((s) => s.id === tpl.founderStage)!.slot;
     const r = f.region ?? { x0: 0, y0: 0, x1: scenario.width - 1, y1: scenario.height - 1 };
     for (let i = 0; i < f.count; i++) {
       for (let attempt = 0; attempt < 40; attempt++) {
@@ -215,10 +218,9 @@ export function createSimulation(opts: CreateOptions): SimState {
         const cell = cellIndex(state.world, x, y);
         // Vascular founders need soil; bryophytes may start on rock or soil.
         if (tpl.clade !== 'bryophyte' && state.world.layers.substrate[cell] !== 0) continue;
-        const slot = tpl.stages.find((s) => s.id === (tpl.clade === 'bryophyte' ? 'gametophore' : tpl.id === 'annualHerb' ? 'seed' : tpl.stages[tpl.stages.length - 1].id))!.slot;
         const used = ctx.counts.get(cell)?.[slot as 'small' | 'large' | 'seed'] ?? 0;
         if (slot === 'large' && used >= 1) continue; // one founder plant per cell
-        tpl.makeFounder(ctx, cell);
+        tpl.makeFounder(ctx, cell, lineage);
         break;
       }
     }

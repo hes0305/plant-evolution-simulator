@@ -1,4 +1,4 @@
-# Data dictionary (schema version 1, simulator 0.1.0)
+# Data dictionary (schema version 1, simulator 0.2.0)
 
 All state is plain JSON. Types are in `src/engine/core/types.ts`.
 
@@ -45,6 +45,17 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 | `layers.leafArea_m2` | m² | Leaf area of living plants in the cell. |
 | `layers.pollinators` | 0–1 | Pollinator activity. |
 
+### Mycorrhiza layer
+
+`layers.mycorrhiza[cell]` (0–1, static): mycorrhizal soil inoculum; woodland ≈ 0.8, meadow ≈ 0.4,
+wet hollow ≈ 0.3, rock ≈ 0.05–0.1, ± 0.15 noise. Gates clubmoss spore germination and feeds its
+gametophyte.
+
+### FounderSpec
+
+`templateId`, `count`, optional `region` (cells, inclusive), optional `ploidy` (sporophyte ploidy of
+the founded lineage, default 2).
+
 ## Weather
 
 `wet` (bool), `precip_mm` (mm), `tmin_C`, `tmax_C`, `tmean_C` (°C), `anomaly_C` (°C, AR(1) state),
@@ -57,10 +68,10 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 | --- | --- | --- |
 | `id`, `lineageId`, `genetId` | — | Identity; ramets of one genet share `genetId`. |
 | `alive` | bool | False once dead (removed at the end of the phase). |
-| `templateId` | — | moss, selaginella, fern, conifer, annualHerb. |
+| `templateId` | — | moss, liverwort, hornwort, clubmoss, selaginella, fern, waterFern, conifer, cycad, ginkgo, ephedra, annualHerb, perennialHerb, windShrub. |
 | `phase` | — | gametophyte or sporophyte. |
 | `stage` | — | Template stage id (see the Life cycles tab). |
-| `ploidy` | chromosome sets | Equals `genome.sets.length`; 1 for gametophytes, 2 for sporophytes here. |
+| `ploidy` | chromosome sets | Equals `genome.sets.length`; P/2 for gametophytes and P for sporophytes, where P is the lineage's `sporophytePloidy`. |
 | `motherId`, `fatherId` | — | Parents (father null for spores and clonal ramets; mother is the spore's parent sporophyte for gametophytes). |
 | `originEvent` | — | founder, syngamy, selfing, spore, clonal. |
 | `bornTick`, `stageEnteredTick` | tick | Birth (seeds: release) and current stage entry. |
@@ -74,11 +85,11 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 | `health.dormant`, `health.dryDays` | bool, d | Inactive (desiccated or seed); consecutive dry days. |
 | `reproduction.sex` | — | female, male, bisexual or none. |
 | `reproduction.gametangiaMature` | bool | Antheridia/archegonia mature. |
-| `reproduction.organsInitiated` | bool | Cones initiated this year (conifer). |
+| `reproduction.organsInitiated` | bool | Cones or flowers initiated this year (perennial seed plants). |
 | `reproduction.lastReleaseTick` | tick | Last spore or seed release. |
 | `reproduction.attachedCount` | count | Attached sporophytes on this gametophyte. |
-| `reproduction.ovules[]` | — | Seed plants: `femaleGametophyte` genome (P/2), `initiatedTick`, `pollinatedTick`, `pollenGenome`, `pollenParentId`, `selfed`, `fertilizedTick`, `embryo` (P), `nutritivePloidy`. |
-| `reproduction.seedTissue` | — | Seeds: nutritive tissue (`endosperm` 3n or `femaleGametophyte` 1n). |
+| `reproduction.ovules[]` | — | Seed plants: `femaleGametophyte` genome (P/2), `initiatedTick`, `pollinatedTick`, `pollenGenome`, `pollenParentId`, `selfed`, `fertilizedTick`, `embryo` (P), `nutritivePloidy`, `extraEmbryos` (Ephedra second fertilization). |
+| `reproduction.seedTissue` | — | Seeds: nutritive tissue (`endosperm` 3P/2 or `femaleGametophyte` P/2) and, for Ephedra, `extraEmbryos`. |
 | `reproduction.chillDays` | d | Days below 5 °C experienced by a seed. |
 | `generationIndex` | count | Syngamy events on the maternal line since the founders. |
 | `lineageZygoteTick` | tick | Zygote that began the current sporophyte generation on the maternal line. |
@@ -88,13 +99,13 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 
 ## PropaguleCohort
 
-`id`, `kind` (spore, microspore, megaspore, pollen), `templateId`, `lineageId`, `parentId`,
-`parentGenome` (P), `parentGenerationIndex`, `parentZygoteTick`, `ploidy` (P/2), `count` (units),
+`id`, `kind` (spore, microspore, megaspore, pollen, gemma), `templateId`, `lineageId`, `parentId`, `parentGenetId`,
+`parentGenome` (P), `parentGenerationIndex`, `parentZygoteTick`, `ploidy` (P/2; gemmae carry the gametophyte's own ploidy), `count` (units),
 `releasedTick`, `cell`, `pendingDispersal`, `kernelMean_m` (m), `windBiased`.
 
 ## LineageRecord
 
-`id`, `templateId`, `name`, `founderTick`, `extinctTick`, `zygotes`, `intervalSum_d` and
+`id`, `templateId`, `name`, `sporophytePloidy` (P, even, ≥ 2), `founderTick`, `extinctTick`, `zygotes`, `intervalSum_d` and
 `intervalCount` (zygote-to-zygote intervals, d), `maxGenerationIndex`.
 
 ## SimParams (defaults)
@@ -106,12 +117,13 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 | `seepage_mm_d` | 4 | Groundwater seepage at wetness 1 (mm d⁻¹). |
 | `filmThreshold` | 0.5 | Film index needed for swimming sperm. |
 | `filmMinHours` | 2 | Film duration needed (h). |
+| `soilWaterFertilization` | 0.6 | Soil-moisture fraction needed for sperm of subterranean gametophytes (clubmoss). |
 | `censusInterval` | 30 | Ticks between censuses. |
 | `mutationRatePerLocus` | 0.001 | Per locus per meiosis. |
 | `mutationEffectSD` | 0.05 | Trait units. |
 | `maxIndividuals` | 12000 | Performance cap on establishment. |
 | `maxSporophytesPerCell` / `maxGametophytesPerCell` / `maxSeedsPerCell` | 4 / 6 / 6 | Per-cell slots. |
-| `maxCohortsPerCell` | 6 | Propagule packets kept per cell. |
+| `maxCohortsPerCellPerKind` | 2 | Propagule cohorts kept per cell for each lineage and propagule kind. |
 | `eventLogLength`, `censusLength` | 400, 1200 | Rolling buffers. |
 
 ## Experiment file
@@ -119,3 +131,21 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 `format` ("plant-evolution-simulator/experiment"), `schemaVersion`, `simVersion`, `name`,
 `savedAt` (ISO time, metadata only), `seed`, `tick`, `scenario`, `params`, `templateParams`,
 `stateHash` (FNV-1a 64-bit of canonical state JSON), `state`.
+
+## Template parameters added in stage 2 (per lineage, saved in `templateParams`)
+
+| Name | Unit | Lineages | Meaning |
+| --- | --- | --- | --- |
+| `gemmaEstablishment_d` | d⁻¹ per unit | liverwort | Daily establishment chance of a gemma in the bank. |
+| `releaseInterval_d`, `hornLifespan_d` | d | hornwort | Progressive spore release from the horn. |
+| `mycorrhizaThreshold` | 0–1 | clubmoss | Inoculum needed for spore germination. |
+| `floodMoisture`, `floodFilm` | fraction, index | water fern | Flooding that opens sporocarps. |
+| `bankDecay_yr` | fraction yr⁻¹ | any (water fern 0.1) | Spore-bank viability loss. |
+| `coneDay` | day of year | perennial seed plants | Day cones or flowers open (after phenology shift). |
+| `pollinationWindow_d` | d | perennial seed plants | Ovule receptivity; unpollinated ovules then abort. |
+| `pollenCloudRadius_cells` | cells | wind-pollinated seed plants | Radius over which the pollen cloud is averaged (0 = own cell). |
+| `pollinatorVisitRate_d`, `pollinatorRadius_cells`, `geitonogamyShare`, `ovulesPerVisit` | — | animal-pollinated | Pollinator visits from the pollinator field. |
+| `pollinationToFertilization_d` | d | seed plants | Pollen-tube interval (120 d in cycad and Ginkgo). |
+| `secondFertilizationProb` | probability | Ephedra | Second sperm fuses with the ventral canal nucleus. |
+| `seedWindBiased` | 0/1 | seed plants | Seed dispersal follows the wind. |
+| `germinationMinMoisture`, `chillDaysRequired`, `germinationLastDay` | fraction, d, day | seed plants | Germination cues. |

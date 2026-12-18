@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { step, runTicks, TEMPLATES, TEMPLATE_ORDER, createContext, type SimState, meanGenerationTime_d } from '../src/engine';
 import { setStage, kill } from '../src/engine/organisms/individual';
+import { LOCUS_INDEX } from '../src/engine/genetics/genome';
 import { sim, counter } from './helpers';
 
 describe('declared life-cycle structure', () => {
@@ -61,7 +62,7 @@ describe('five-lineage world over six years', () => {
   });
 
   it('every lineage completed at least one sexual cycle (zygote to new sporophyte)', () => {
-    for (const id of TEMPLATE_ORDER) {
+    for (const id of ['moss', 'selaginella', 'fern', 'conifer', 'annualHerb'] as const) {
       expect(counter(s, `syngamy:${id}`), id).toBeGreaterThan(0);
       const lin = s.lineages.find((l) => l.templateId === id)!;
       expect(lin.maxGenerationIndex, id).toBeGreaterThanOrEqual(1);
@@ -140,7 +141,7 @@ describe('failure under unsuitable conditions', () => {
     const s = sim('one-sex', ['moss']);
     for (const i of s.individuals) {
       i.reproduction.sex = 'female';
-      i.genome.sets[0][4] = 0; // U allele
+      i.genome.sets[0][LOCUS_INDEX.sexUV] = 0; // U allele
     }
     runTicks(s, 500);
     expect(counter(s, 'syngamy:moss')).toBe(0);

@@ -29,6 +29,7 @@ export function sampleDestination(ctx: Ctx, fromCell: number, kernelMean_m: numb
 export function dispersalPhase(ctx: Ctx): void {
   const state = ctx.state;
   const out: PropaguleCohort[] = [];
+  const touched = new Set<number>();
   for (const c of state.cohorts) {
     if (!c.pendingDispersal) { out.push(c); continue; }
     const packets = Math.min(PACKETS, c.count);
@@ -46,6 +47,7 @@ export function dispersalPhase(ctx: Ctx): void {
     if (lost) count(state, `dispersalLost:${c.templateId}:${c.kind}`, lost);
     const dests = [...byDest.keys()].sort((a, b) => a - b);
     dests.forEach((dest, i) => {
+      touched.add(dest);
       out.push({ ...c, id: i === 0 ? c.id : state.nextId++, cell: dest, count: byDest.get(dest)!, pendingDispersal: false });
     });
   }
@@ -67,13 +69,18 @@ export function dispersalPhase(ctx: Ctx): void {
     ind.cell = dest;
   }
 
-  // Cap cohorts per cell: keep the largest.
-  const perCell = new Map<number, PropaguleCohort[]>();
+  // Cap cohorts per cell, separately for each template and propagule kind, keeping the largest.
+  // (A shared cap let abundant small spores crowd out the few large megaspores of another lineage.)
+  // Only cells that received new packets this tick can be over the cap.
+  if (touched.size === 0) return;
+  const perCell = new Map<string, PropaguleCohort[]>();
   for (const c of state.cohorts) {
-    const arr = perCell.get(c.cell) ?? [];
-    arr.push(c); perCell.set(c.cell, arr);
+    if (!touched.has(c.cell)) continue;
+    const key = `${c.cell}|${c.templateId}|${c.kind}`;
+    const arr = perCell.get(key) ?? [];
+    arr.push(c); perCell.set(key, arr);
   }
-  const cap = state.params.maxCohortsPerCell;
+  const cap = state.params.maxCohortsPerCellPerKind;
   const drop = new Set<number>();
   for (const arr of perCell.values()) {
     if (arr.length <= cap) continue;

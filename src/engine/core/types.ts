@@ -11,7 +11,12 @@ export type CellIndex = number;
 
 export type Phase = 'gametophyte' | 'sporophyte';
 export type Clade = 'bryophyte' | 'lycophyte' | 'fern' | 'gymnosperm' | 'angiosperm';
-export type TemplateId = 'moss' | 'selaginella' | 'fern' | 'conifer' | 'annualHerb';
+export type TemplateId =
+  | 'moss' | 'liverwort' | 'hornwort'
+  | 'clubmoss' | 'selaginella'
+  | 'fern' | 'waterFern'
+  | 'conifer' | 'cycad' | 'ginkgo' | 'ephedra'
+  | 'annualHerb' | 'perennialHerb' | 'windShrub';
 
 /** Substrate codes stored per cell. */
 export const SUBSTRATE = { soil: 0, rock: 1 } as const;
@@ -48,6 +53,8 @@ export interface WorldLayers {
   leafArea_m2: number[];
   /** Pollinator activity index 0..1 (field, not agents). */
   pollinators: number[];
+  /** Mycorrhizal soil inoculum, 0..1 (static) [A]. */
+  mycorrhiza: number[];
 }
 
 export interface World {
@@ -118,6 +125,8 @@ export interface Ovule {
   embryo: Genome | null;
   /** Ploidy of the nutritive tissue (endosperm 3 in angiosperms; female gametophyte 1 in gymnosperms). */
   nutritivePloidy: number | null;
+  /** Gnetalean second fertilization: number of extra (supernumerary) embryos formed. */
+  extraEmbryos: number;
 }
 
 export interface Reproduction {
@@ -132,7 +141,7 @@ export interface Reproduction {
   attachedCount: number;
   ovules: Ovule[];
   /** Seed-tissue description for individuals in the 'seed' stage. */
-  seedTissue?: { nutritive: 'endosperm' | 'femaleGametophyte'; nutritivePloidy: number };
+  seedTissue?: { nutritive: 'endosperm' | 'femaleGametophyte'; nutritivePloidy: number; extraEmbryos?: number };
   /** Seeds have to experience cold before they germinate; counts chilling days (<5 degC). */
   chillDays: number;
   /** Male gametophytes: day of maturity reached. */
@@ -195,8 +204,10 @@ export interface PropaguleCohort {
   templateId: TemplateId;
   lineageId: Id;
   parentId: Id;
-  /** Genome of the parent sporophyte (meiosis is applied at realization). */
+  /** Genome of the parent (a sporophyte for meiotic cohorts, a gametophyte for gemmae). */
   parentGenome: Genome;
+  /** Genet of the parent (used by clonal propagules such as gemmae). */
+  parentGenetId: Id;
   parentGenerationIndex: number;
   parentZygoteTick: Tick | null;
   /** Ploidy of each unit (parent ploidy / 2 for spores and pollen). */
@@ -224,6 +235,8 @@ export interface LineageRecord {
   id: Id;
   templateId: TemplateId;
   name: string;
+  /** Chromosome sets in this lineage's sporophyte (P); gametophytes carry P/2. */
+  sporophytePloidy: number;
   founderTick: Tick;
   extinctTick: Tick | null;
   /** Zygotes formed (sexual sporophyte generations started). */
