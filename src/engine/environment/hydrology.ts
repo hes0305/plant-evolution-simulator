@@ -31,7 +31,7 @@ export function updateHydrology(world: World, w: Weather, seepage_mm_d: number):
     sw -= pet * (sw / whc);
     if (wet > 0.7) sw += (wet - 0.7) / 0.3 * seepage_mm_d;
     sw = Math.max(0, Math.min(whc, sw));
-    L.soilWater_mm[c] = Math.round(sw * 100) / 100;
+    L.soilWater_mm[c] = (Math.round(sw * 100) / 100 || 0);
     const moist = sw / whc;
 
     const rainFilm = Math.min(1, w.precip_mm / 3);
@@ -40,8 +40,8 @@ export function updateHydrology(world: World, w: Weather, seepage_mm_d: number):
     let hours = w.wet ? 4 + 14 * Math.min(1, w.precip_mm / 10) : w.dew ? 3 : 0;
     if (moist > 0.85 && L.substrate[c] === 0) { film = Math.max(film, 0.6); hours = Math.max(hours, 6); }
     film = Math.min(1, film);
-    L.film[c] = Math.round(film * 1000) / 1000;
-    L.filmHours[c] = film > 0 ? Math.min(24, Math.round(hours * (0.7 + 0.6 * wet) * 10) / 10) : 0;
+    L.film[c] = (Math.round(film * 1000) / 1000 || 0);
+    L.filmHours[c] = film > 0 ? Math.min(24, (Math.round(hours * (0.7 + 0.6 * wet) * 10) / 10 || 0)) : 0;
   }
 }
 
@@ -51,6 +51,15 @@ export function updatePollinators(world: World, w: Weather): void {
   const warm = Math.max(0, Math.min(1, (w.tmean_C - 8) / 10));
   const rain = w.wet ? 0.3 : 1;
   for (let c = 0; c < L.pollinators.length; c++) {
-    L.pollinators[c] = Math.round(warm * rain * (0.4 + 0.6 * L.canopyOpenness[c]) * 1000) / 1000;
+    L.pollinators[c] = (Math.round(warm * rain * (0.4 + 0.6 * L.canopyOpenness[c]) * 1000) / 1000 || 0);
+  }
+}
+
+/** Mineral-nutrient resupply [A]: plant-available nutrients relax toward the cell's fertility (mineralization and deposition). */
+export function updateNutrients(world: World, rate_d: number): void {
+  const L = world.layers;
+  for (let c = 0; c < L.soilNutrients.length; c++) {
+    const v = L.soilNutrients[c] + rate_d * (L.fertility[c] - L.soilNutrients[c]);
+    L.soilNutrients[c] = (Math.round(v * 1e5) / 1e5 || 0);
   }
 }

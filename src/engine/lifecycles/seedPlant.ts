@@ -21,7 +21,7 @@
  */
 import type { Clade, Individual, TemplateId } from '../core/types';
 import type { Glyph, LifeCycleTemplate, StageDef, StagePhysiology, TransitionDef } from './types';
-import { shiftedDay, reproMultiplier, moisture, isSoil, founderGenome } from './common';
+import { shiftedDay, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor } from './common';
 import { createIndividual, daysInStage, setStage, freeSlots, ageDays } from '../organisms/individual';
 import { yCount } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -158,16 +158,17 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
       const tp = ctx.tp(o.id);
       if (ind.stage === 'seed') {
         if (ctx.state.weather.tmean_C < 5) ind.reproduction.chillDays++;
-        if (ind.reproduction.chillDays >= tp.chillDaysRequired && ctx.cal.dayOfYear < tp.germinationLastDay && ctx.state.weather.tmean_C > 6
-          && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > tp.germinationMinMoisture && freeSlots(ctx, ind.cell, 'large') > 0) {
-          ind.resources.carbon_gC = tp.seedReserve_gC;
-          ind.size.biomass_gC = Math.max(0.02, tp.seedReserve_gC * 0.6);
+        if (ind.reproduction.chillDays >= chillNeed(ind, tp.chillDaysRequired) && ctx.cal.dayOfYear < tp.germinationLastDay && ctx.state.weather.tmean_C > 6
+          && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > tp.germinationMinMoisture && freeSlots(ctx, ind.cell, 'large') > 0 && germinates(ctx, ind)) {
+          const reserve = Math.max(ind.resources.carbon_gC, 0);
+          ind.resources.carbon_gC = reserve;
+          ind.size.biomass_gC = Math.max(0.02, reserve * 0.6);
           setStage(ctx, ind, 'seedling', 'germinate');
         }
       } else if (ind.stage === 'seedling') {
-        if (daysInStage(ctx, ind) >= tp.seedlingAge_d) setStage(ctx, ind, 'juvenile', 'grow');
+        if (daysInStage(ctx, ind) >= tp.seedlingAge_d * maturity(ind)) setStage(ctx, ind, 'juvenile', 'grow');
       } else if (ind.stage === 'juvenile') {
-        if (ageDays(ctx, ind) >= tp.juvenilePeriod_d && ind.size.biomass_gC >= tp.reproductiveMinBiomass_gC) setStage(ctx, ind, 'adult', 'grow');
+        if (ageDays(ctx, ind) >= tp.juvenilePeriod_d * maturity(ind) && ind.size.biomass_gC >= tp.reproductiveMinBiomass_gC * maturity(ind)) setStage(ctx, ind, 'adult', 'grow');
       }
     },
 
@@ -206,17 +207,19 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
       const tp = ctx.tp(o.id);
       fertilizeOvules(ctx, ind, tp.pollinationToFertilization_d, tp.secondFertilizationProb);
       matureSeeds(ctx, ind, tp.seedMaturation_d, tp.pollinationWindow_d + 1, (ov, gen) => {
+        const reserve = seedReserve(ind, tp.seedReserve_gC);
+        ind.resources.carbon_gC -= reserve;
         const seed = createIndividual(ctx, {
           templateId: o.id, lineageId: ind.lineageId, stage: 'seed', genome: ov.embryo!, cell: ind.cell,
           motherId: ind.id, fatherId: ov.pollenParentId, originEvent: ov.selfed ? 'selfing' : 'syngamy',
-          carbon_gC: tp.seedReserve_gC, biomass_gC: Math.min(0.02, tp.seedReserve_gC), generationIndex: gen.generationIndex, lineageZygoteTick: gen.lineageZygoteTick,
+          carbon_gC: reserve, biomass_gC: Math.min(0.02, tp.seedReserve_gC), generationIndex: gen.generationIndex, lineageZygoteTick: gen.lineageZygoteTick,
           sex: seedPlantSex(o.sexSystem, ov.embryo!), via: 'seedMaturation',
         });
         const nutritivePloidy = ov.nutritivePloidy ?? ov.femaleGametophyte.sets.length;
         seed.reproduction.seedTissue = o.gnetalean
           ? { nutritive: o.nutritive, nutritivePloidy, extraEmbryos: ov.extraEmbryos }
           : { nutritive: o.nutritive, nutritivePloidy };
-        seed.dispersing = { kernelMean_m: tp.seedKernelMean_m, windBiased: tp.seedWindBiased > 0 };
+        seed.dispersing = { kernelMean_m: tp.seedKernelMean_m * dispersalFactor(ind), windBiased: tp.seedWindBiased > 0 };
       });
     },
   };

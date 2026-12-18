@@ -55,6 +55,11 @@ export interface WorldLayers {
   pollinators: number[];
   /** Mycorrhizal soil inoculum, 0..1 (static) [A]. */
   mycorrhiza: number[];
+  /** Soil fertility (static) and plant-available mineral nutrients (dynamic), 0..1 [A]. */
+  fertility: number[];
+  soilNutrients: number[];
+  /** Mineral stress (saline or metal-rich ground), 0..1 (static) [A]. */
+  mineralStress: number[];
 }
 
 export interface World {
@@ -93,12 +98,29 @@ export interface Genome {
 export interface ResourcePools {
   /** Labile carbon available for growth, respiration and reproduction (gC). */
   carbon_gC: number;
+  /** Carbon in storage reserves (gC): filled from surplus by the storage module, drawn on in deficit. */
+  storage_gC: number;
+  /** Mineral-nutrient supply factor of the last day, 0..1 (limits carbon gain). */
+  nutrientStatus: number;
+}
+
+/** Developmental state from the gene-regulatory network (see genetics/grn.ts). */
+export interface DevState {
+  /** Regulatory-gene activations (-1..1), in NODES order; persist between days. */
+  act: number[];
+  /** Realized module values (0..1), in MODULES order: genotype x environment. */
+  out: number[];
+  /** Genotypic module values (0..1) in the reference environment: the inherited component. */
+  ref: number[];
 }
 
 export interface Size {
   biomass_gC: number;
   height_m: number;
   leafArea_m2: number;
+  /** Composition of structural biomass: fraction in roots or rhizoids, and in leaves or photosynthetic surface (rest is stem). */
+  rootFraction: number;
+  leafFraction: number;
 }
 
 export interface Health {
@@ -175,8 +197,10 @@ export interface Individual {
   /** Id of the individual this one is nutritionally attached to (bryophyte sporophyte, young fern sporophyte). */
   hostId: Id | null;
   genome: Genome;
-  /** Expressed trait values (genotypic layer only in this stage; plastic layers come with Prompt 4). */
+  /** Genetic trait values expressed in this individual's phase (standardized; 0 = template default). */
   traits: Record<string, number>;
+  /** Gene-regulatory network state: genotypic and realized developmental module values. */
+  dev: DevState;
   resources: ResourcePools;
   size: Size;
   health: Health;
@@ -254,6 +278,8 @@ export interface CensusRecord {
   /** Propagule units in cohorts by template and kind. */
   propagules: Record<string, Record<string, number>>;
   totalIndividuals: number;
+  /** Population-genetics statistics by lineage id (see speciation/popgen.ts). */
+  genetics?: Record<number, import('../speciation/popgen').PopGenRecord>;
 }
 
 export interface Command {

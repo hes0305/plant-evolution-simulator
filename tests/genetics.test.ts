@@ -42,10 +42,10 @@ describe('ploidy arithmetic of meiosis and syngamy', () => {
   it('a heterozygous marker segregates about 1:1', () => {
     const r = rng();
     const p = randomGenome(r, 2);
-    p.sets[0][LOCUS_INDEX.m1] = 3;
-    p.sets[1][LOCUS_INDEX.m1] = 9;
+    p.sets[0][LOCUS_INDEX.M1a] = 3;
+    p.sets[1][LOCUS_INDEX.M1a] = 9;
     let a = 0;
-    for (let k = 0; k < 4000; k++) if (meiosis(p, r, 0, 0).sets[0][LOCUS_INDEX.m1] === 3) a++;
+    for (let k = 0; k < 4000; k++) if (meiosis(p, r, 0, 0).sets[0][LOCUS_INDEX.M1a] === 3) a++;
     expect(Math.abs(a / 4000 - 0.5)).toBeLessThan(0.03);
   });
 });

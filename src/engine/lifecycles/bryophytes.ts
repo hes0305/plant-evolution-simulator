@@ -24,7 +24,7 @@
 import type { Ctx } from '../core/context';
 import type { Individual } from '../core/types';
 import type { LifeCycleTemplate, StageDef, StagePhysiology, TransitionDef } from './types';
-import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, establishClonal, founderGenome } from './common';
+import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, establishClonal, founderGenome , maturity, clonalRate } from './common';
 import { createIndividual, daysInStage, kill, setStage, freeSlots } from '../organisms/individual';
 import { sexAllele, mitoticCopy } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -146,14 +146,14 @@ export function bryophyteTemplate(o: BryoOptions): LifeCycleTemplate {
     develop(ctx, ind) {
       const tp = ctx.tp(o.id);
       if (ind.stage === J) {
-        if (ind.activeDays >= tp.juvenileActiveDays) {
+        if (ind.activeDays >= tp.juvenileActiveDays * maturity(ind)) {
           ind.size.biomass_gC = Math.max(ind.size.biomass_gC, 0.02);
           setStage(ctx, ind, G, 'grow');
         }
       } else if (ind.stage === G) {
         const d = shiftedDay(ctx, ind);
         const inWindow = d >= tp.gametangiaStartDay && d < tp.gametangiaEndDay;
-        if (inWindow && !ind.reproduction.gametangiaMature && ind.size.biomass_gC >= tp.gametangiaMinBiomass_gC && !ind.health.dormant) {
+        if (inWindow && !ind.reproduction.gametangiaMature && ind.size.biomass_gC >= tp.gametangiaMinBiomass_gC * maturity(ind) && !ind.health.dormant) {
           ind.reproduction.gametangiaMature = true;
           count(ctx.state, `gametangia:${o.id}`);
         } else if (!inWindow) ind.reproduction.gametangiaMature = false;
@@ -187,7 +187,7 @@ export function bryophyteTemplate(o: BryoOptions): LifeCycleTemplate {
       }
       if (ind.stage !== G || ind.health.dormant) return;
       const rng = ctx.rng('clonal');
-      if (o.kind === 'moss' && ind.size.biomass_gC >= tp.fragmentMinBiomass_gC && rng.chance(tp.fragmentationRate_d)) {
+      if (o.kind === 'moss' && ind.size.biomass_gC >= tp.fragmentMinBiomass_gC && rng.chance(clonalRate(ind, tp.fragmentationRate_d))) {
         const cells = neighbourhood(ctx.state.world, ind.cell).filter((c) => freeSlots(ctx, c, 'small') > 0 && countGametophytes(ctx, c, o.id) < tp.maxPerCell);
         if (cells.length === 0) return;
         const p = ctx.state.params;
@@ -198,7 +198,7 @@ export function bryophyteTemplate(o: BryoOptions): LifeCycleTemplate {
           motherId: ind.id, fatherId: null, originEvent: 'clonal', carbon_gC: 0.02, biomass_gC: 0.2,
           generationIndex: ind.generationIndex, lineageZygoteTick: ind.lineageZygoteTick, sex: ind.reproduction.sex, via: 'clonal',
         });
-      } else if (o.kind === 'liverwort' && ind.size.biomass_gC >= tp.gemmaMinBiomass_gC && rng.chance(tp.gemmaCupRate_d)) {
+      } else if (o.kind === 'liverwort' && ind.size.biomass_gC >= tp.gemmaMinBiomass_gC && rng.chance(clonalRate(ind, tp.gemmaCupRate_d))) {
         releaseCohort(ctx, ind, 'gemma', tp.gemmaePerCup, tp.gemmaKernelMean_m, false);
         ind.size.biomass_gC -= 0.02;
       }

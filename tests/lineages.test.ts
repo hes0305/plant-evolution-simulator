@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, beforeAll } from 'vitest';
 import { step, runTicks, createSimulation, TEMPLATES, TEMPLATE_ORDER, type SimState, type Individual } from '../src/engine';
-import { LOCUS_INDEX, expressTraits, randomGenome, sAlleles } from '../src/engine/genetics/genome';
+import { LOCUS_INDEX, LOCI, expressTraits, randomGenome, sAlleles } from '../src/engine/genetics/genome';
 import { siRejects } from '../src/engine/reproduction/seedPlants';
 import { createContext } from '../src/engine';
 import { Rng, initStream } from '../src/engine/core/rng';
@@ -65,14 +65,14 @@ describe('template declarations by clade', () => {
   it('genes are expressed in a phase-specific way', () => {
     const rng = new Rng(initStream('expr', 'x'));
     const g = randomGenome(rng, 2);
-    g.sets[0][LOCUS_INDEX.vigour] = 1; g.sets[1][LOCUS_INDEX.vigour] = 1;
-    g.sets[0][LOCUS_INDEX.gametophyteVigour] = -1; g.sets[1][LOCUS_INDEX.gametophyteVigour] = -1;
+    for (const set of g.sets) LOCI.forEach((l, i) => { if (l.kind === 'qtl') set[i] = 0; });
+    for (const set of g.sets) { set[LOCUS_INDEX.PHS1] = 1; set[LOCUS_INDEX.GPH1] = -1; }
     const spo = expressTraits(g, 'sporophyte');
-    const gam = expressTraits({ sets: [g.sets[0]] }, 'gametophyte');
-    expect(spo.vigour).toBeCloseTo(1);
-    expect(spo.gametophyteVigour).toBe(0);
-    expect(gam.vigour).toBe(0);
-    expect(gam.gametophyteVigour).toBeCloseTo(-1);
+    const gam = expressTraits({ sets: [g.sets[0].slice()] }, 'gametophyte');
+    expect(spo.photosynthesis).toBeCloseTo(1 - 0.3 * 0, 4); // PHS1 only (sporophyte-expressed)
+    expect(spo.respiration).toBeCloseTo(0.6, 4);
+    expect(gam.photosynthesis).toBeCloseTo(-1, 4); // GPH1 only (gametophyte-expressed)
+    expect(gam.respiration).toBeCloseTo(-0.5, 4);
   });
 });
 

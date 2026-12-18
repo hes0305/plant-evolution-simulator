@@ -7,6 +7,7 @@ import { mitoticCopy, randomGenome } from '../genetics/genome';
 import { createIndividual, freeSlots, type NewIndividual } from '../organisms/individual';
 import { soilMoistureFraction } from '../environment/world';
 import { SUBSTRATE } from '../core/types';
+import { mod } from '../ecology/development';
 
 export function phys(p: Partial<StagePhysiology>): StagePhysiology {
   return {
@@ -15,13 +16,44 @@ export function phys(p: Partial<StagePhysiology>): StagePhysiology {
   };
 }
 
-/** Day-of-year with the individual's heritable phenology shift (5 d per trait unit). */
+/** Day-of-year with the individual's heritable timing shift (activityTiming: 5 d per trait unit, later if positive). */
 export function shiftedDay(ctx: Ctx, ind: Individual): number {
-  return ctx.cal.dayOfYear - Math.round(5 * (ind.traits.phenologyShift ?? 0));
+  return ctx.cal.dayOfYear - Math.round(5 * (ind.traits.activityTiming ?? 0));
 }
 
+/** Propagule output multiplier: reproduction module (0.5 + value) x reproductive-organ number. */
 export function reproMultiplier(ind: Individual): number {
-  return Math.max(0.2, 1 + 0.25 * (ind.traits.reproEffort ?? 0));
+  return Math.max(0.2, (0.5 + mod(ind, 'reproduction')) * Math.exp(0.1 * (ind.traits.reproductiveOrgans ?? 0)));
+}
+
+/** Multiplier on maturation thresholds (age, active days, size): maturation module, 1.5 - value (0.5..1.5). */
+export function maturity(ind: Individual): number {
+  return 1.5 - mod(ind, 'maturation');
+}
+
+/** Chilling a seed needs before it can germinate: dormancy module, x (0.5 + value). */
+export function chillNeed(ind: Individual, base_d: number): number {
+  return base_d * (0.5 + mod(ind, 'dormancy'));
+}
+
+/** Germination draw once the template's cues pass: daily chance min(1, 2 x germination module). */
+export function germinates(ctx: Ctx, ind: Individual): boolean {
+  return ctx.rng('development').chance(Math.min(1, 2 * mod(ind, 'germination')));
+}
+
+/** Clonal growth rate: clonal module, x 2 x value. */
+export function clonalRate(ind: Individual, base: number): number {
+  return base * 2 * mod(ind, 'clonal');
+}
+
+/** Dispersal-kernel multiplier from the dispersal trait of the parent. */
+export function dispersalFactor(ind: Individual): number {
+  return Math.exp(0.2 * (ind.traits.dispersal ?? 0));
+}
+
+/** Seed reserve provided by the mother: base x exp(0.2 x propaguleSize). */
+export function seedReserve(ind: Individual, base_gC: number): number {
+  return (Math.round(base_gC * Math.exp(0.2 * (ind.traits.propaguleSize ?? 0)) * 1e6) / 1e6 || 0);
 }
 
 export function moisture(ctx: Ctx, cell: number): number {

@@ -1,4 +1,4 @@
-# Test report — stage 2: lineage-specific life cycles (simulator 0.2.0)
+# Test report — stage 3: genetics, development and resource economy (simulator 0.3.0)
 
 Date: 2026-12-18. Environment: Linux, Node.js 22.23, npm 10.9, Chrome (headless) for the browser
 check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.1.
@@ -8,10 +8,28 @@ check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` (`tsc -b`) | No errors. |
-| `npm test` | **72 passed, 0 failed**, 8 files, about 52 s. |
-| `npm run build` | Built `dist/` (JS 343 kB, 105 kB gzipped). |
+| `npm test` | **94 passed, 0 failed**, 9 files, about 83 s. |
+| `npm run build` | Built `dist/` (JS 374 kB, 115 kB gzipped). |
 | `npm run preview` + headless Chrome script | App loads with no console errors; all controls work (below). |
-| `YEARS=10 npm run demo` | All 14 lineages persist and reproduce sexually for 10 years (below). |
+| `YEARS=10 npm run demo` | See the demonstration run below. |
+
+## Stage 3 tests (`tests/genome.test.ts`, 22 tests)
+
+| Area | Tests |
+| --- | --- |
+| Inheritance | Haploid tissue expresses its single allele (no dominance); a heterozygote at PHS2 (h 0.7) and THM1 (h 0.3) is shifted toward the larger or smaller allele as h predicts; one pleiotropic locus moves several traits and the PHS1 × PHS2 epistasis term is applied; Mendelian segregation 1:1 for a heterozygous QTL and a marker (4,000 gametes) |
+| Recombination and linkage | PHS1–PHS2 (6 cM) recombine at about the Haldane value 0.057; M1a–M1b (55 cM apart) at about 0.33; loci on different chromosomes at 0.5 |
+| Mutation | Observed mutation counts match the set rate; markers step ±1; regulatory loci show loss-of-function zeros; rate 0 copies faithfully; mitotic copies are identical |
+| Ploidy transitions | Meiosis halves 4x → 2x and 2x → 1x, syngamy sums, haploid meiosis throws; tetraploid gametes transmit all four marker alleles across many meioses |
+| Drift | Wright–Fisher populations built with the real meiosis and syngamy: heterozygosity decays as (1 − 1/2N)^t, much faster at N = 10 than N = 100 |
+| Regulatory network | Neutral genotype gives module values 0.5; drought raises the root-allocation module (plasticity), and a loss-of-function allele at the STRESS water input removes that response; inherited (`dev.ref`) and realized (`dev.out`) values are stored separately and differ in a running world |
+| Resource economy | Moss gametophytes keep rhizoid fractions ≤ 0.15 and fern sporophytes develop roots; perennial herbs deplete soil nutrients below fertility (with slow resupply) and show nutrient limitation; a plant with a strong defense allele grows less than the same plant without it |
+| Population genetics | Founder effect (2 vs 40 founders: fewer alleles); F_IS > 0.9 when all sporophytes are homozygous and ≈ 0 under random union; F_ST > 0.6 for demes fixed for different alleles and < 0.1 otherwise; a selfing hornwort population accumulates positive F_IS |
+
+Earlier tests updated for stage 3: the marker `m1` is now `M1a`; the phase-expression test uses the
+sporophyte-only PHS1 and gametophyte-only GPH1 loci; the save/load round-trip test now also covers
+the expression cache (non-enumerable, never saved) and −0 values. Test timeouts were raised to 240 s
+because the 10-year determinism and 5-year lineage tests are slower with the regulatory network.
 
 ## Stage 2 tests (`tests/lineages.test.ts`, 27 tests)
 
@@ -70,7 +88,8 @@ phase-specific gene expression.
 ## Browser check (built app, headless Chrome)
 
 Script: load the page, Step 1 day, Advance season, Advance year, Resume for 2 s, Pause, open Life
-cycles, click a map cell and an individual in the Inspector, Save in browser, Reset, Load.
+cycles, click a map cell and an individual in the Inspector, open the Genetics tab, switch the map to
+the nutrient layer, Save in browser, Reset, Load.
 
 | Check | Observed |
 | --- | --- |
@@ -79,38 +98,46 @@ cycles, click a map cell and an individual in the Inspector, Save in browser, Re
 | Advance season | Stopped at Year 1 · Summer · day 1 |
 | Advance year | Stopped at Year 2 · Spring · day 1 |
 | Resume 2 s at 15 d/s, then Pause | Tick 395; clock unchanged after pause |
-| Speed | 10.7 ms per tick at tick 395 (14 lineages) |
+| Speed | 14.6 ms per tick at tick 395 (14 lineages) |
+| Genetics tab | Table of 14 lineages with He, Ho, F_IS, F_ST, Nm, alleles per locus, Ne; three time-series charts; trait table by domain; correlation matrix |
+| Nutrient map layer | Renders |
 | Life cycles tab | 14 templates grouped under five clade headings, stage counts and banks shown |
 | Save in browser → Reset → Load | Restored tick 395, seed demo-1 |
 | Console errors | None |
 
-Cross-platform determinism was compared between Node and Chrome in stage 1; in stage 2 it is
+Cross-platform determinism was compared between Node and Chrome in stage 1; in stages 2 and 3 it is
 covered by the same-seed and save/load reproducibility tests in Node only.
 
 ## Demonstration run (`YEARS=10 npm run demo`, seed demo-1, default 14-lineage world)
 
-| Lineage | Zygotes in 10 years | Max lineage generation | Mean generation time |
-| --- | --- | --- | --- |
-| Moss | 4,559 | 5 | 1,754 d |
-| Liverwort | 2,144 | 4 | 1,621 d |
-| Hornwort | 4,374 | 9 | 773 d |
-| Clubmoss | 5,955 | 2 | 2,348 d |
-| Spikemoss | 1,906 | 4 | 918 d |
-| Fern | 2,128 | 3 | 1,495 d |
-| Water fern | 2,662 | 5 | 1,418 d |
-| Conifer | 973 | 2 | 2,639 d |
-| Cycad | 800 | 1 | not yet measured |
-| Ginkgo | 1,739 | 2 | 2,790 d |
-| Ephedra | 599 | 2 | 3,088 d |
-| Annual herb | 1,642 | 8 | 485 d |
-| Perennial herb | 7,757 | 5 | 1,261 d |
-| Wind shrub | 8,767 | 3 | 2,258 d |
+| Lineage | Zygotes in 10 years | Max lineage generation | Mean generation time | He | F_IS | Alleles/locus |
+| --- | --- | --- | --- | --- | --- | --- |
+| Moss | 3,736 | 4 | 1,885 d | 0.92 | 0.14 | 16.1 |
+| Liverwort | 1,223 | 4 | 1,641 d | 0.91 | n/a (no sporophytes at census) | 15.5 |
+| Hornwort | 1,776 | 6 | 878 d | 0.86 | 1.00 (selfed sporophytes) | 12.3 |
+| Clubmoss | 9,397 | 2 | 2,172 d | 0.86 | 0.69 | 14.3 |
+| Spikemoss | 2,896 | 4 | 1,000 d | 0.90 | 0.29 | 15.5 |
+| Fern | 1,651 | 3 | 1,611 d | 0.87 | 0.79 | 12.5 |
+| Water fern | 2,434 | 3 | 1,499 d | 0.88 | 0.23 | 12.8 |
+| Conifer | 936 | 2 | 3,165 d | 0.86 | 0.44 | 10.9 |
+| Cycad | 532 | 1 | not yet measured | 0.88 | −0.03 | 10.6 |
+| Ginkgo | 711 | 2 | 2,513 d | 0.89 | −0.03 | 11.5 |
+| Ephedra | 831 | 1 | not yet measured | 0.84 | −0.11 | 12.6 |
+| Annual herb | 5,462 | 8 | 456 d | not sampled (all seeds at the year-10 census) | | |
+| Perennial herb | 9,070 | 5 | 1,360 d | 0.81 | 0.01 | 11.4 |
+| Wind shrub | 2,602 | 3 | 2,414 d | 0.89 | −0.04 | 11.5 |
 
-No lineage went extinct. The 12,000-individual cap was reached by year 8. The hornwort declined from
-about 1,000 thalli in year 4 to about 110 in year 10. Run time 118 s for 3,650 ticks under Vitest
-(about 32 ms per tick on average). Final state hash `86f5a85e51d71898`.
+No lineage went extinct; the 12,000-individual cap was reached in year 6. The genetic statistics
+follow the mating systems as expected without being imposed: lineages that can self (homosporous
+fern and clubmoss gametophytes, monoicous hornwort, self-compatible conifer) have high F_IS; the
+self-incompatible perennial herb, the dioecious cycad, Ginkgo, Ephedra and shrub, and the
+dioicous liverwort and heterosporous spikemoss and water fern sit near zero or moderate. Founders
+start with about 16 alleles per marker; the seed plants, founded with fewer individuals, have lost
+more (founder effect and drift). F_ST is low (≤ 0.08) because 10 years is short relative to gene
+flow across a 48 × 32 m world. Run time 201 s for 3,650 ticks under Vitest (about 55 ms per tick on
+average). Final state hash `3724a29f59697b92`.
 
 ## Not tested yet
 
 Rendering output is checked by screenshots only. UI components have no automated component tests.
-Runs beyond 10 years and other seeds were not checked for population stability in stage 2. Node versus browser determinism was not re-checked in stage 2.
+Runs beyond 10 years and other seeds were not checked for population stability in stage 3. Response to selection (e.g. drought selecting for water-use alleles) is not yet demonstrated by a controlled experiment; that belongs with the laboratory tools. Node versus browser determinism was not re-checked in stage 2.

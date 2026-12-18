@@ -6,8 +6,12 @@
  */
 import type { Ctx } from '../core/context';
 import type { CohortKind, Genome, Individual, PropaguleCohort } from '../core/types';
-import { cloneGenome, meiosis } from '../genetics/genome';
+import { meiosis } from '../genetics/genome';
+import { dispersalFactor } from '../lifecycles/common';
 import { count } from '../core/events';
+
+/** Carbon cost per propagule unit (gC) [A]. */
+export const UNIT_COST_GC: Record<CohortKind, number> = { spore: 1e-7, microspore: 1e-7, pollen: 5e-8, megaspore: 2e-4, gemma: 5e-4 };
 
 export function releaseCohort(
   ctx: Ctx, parent: Individual, kind: CohortKind, units: number, kernelMean_m: number, windBiased: boolean,
@@ -16,13 +20,17 @@ export function releaseCohort(
   if (n < 1) return null;
   if (parent.phase !== 'sporophyte' && kind !== 'gemma') throw new Error(`${kind} must be released by a sporophyte (meiosis), not a ${parent.phase}`);
   if (kind === 'gemma' && parent.phase !== 'gametophyte') throw new Error('gemmae are made by gametophytes');
+  // Reproductive cost [A]: carbon per unit, paid from the parent's labile pool (a deficit then
+  // draws on storage and tissue in the physiology phase).
+  parent.resources.carbon_gC = (Math.round((parent.resources.carbon_gC - n * UNIT_COST_GC[kind]) * 1e7) / 1e7 || 0);
   const cohort: PropaguleCohort = {
     id: ctx.state.nextId++,
     kind,
     templateId: parent.templateId,
     lineageId: parent.lineageId,
     parentId: parent.id,
-    parentGenome: cloneGenome(parent.genome),
+    // Genomes are never modified after creation, so the cohort shares the parent's genome object.
+    parentGenome: parent.genome,
     parentGenetId: parent.genetId,
     parentGenerationIndex: parent.generationIndex,
     parentZygoteTick: parent.lineageZygoteTick,
@@ -31,7 +39,7 @@ export function releaseCohort(
     releasedTick: ctx.state.tick,
     cell: parent.cell,
     pendingDispersal: true,
-    kernelMean_m,
+    kernelMean_m: (Math.round(kernelMean_m * dispersalFactor(parent) * 1e4) / 1e4 || 0),
     windBiased,
   };
   ctx.newCohorts.push(cohort);

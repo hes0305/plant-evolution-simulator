@@ -1,7 +1,8 @@
 /**
  * Census: counts of living individuals by template and stage, and of propagule units by kind.
- * Population genetics statistics (allele frequencies, heterozygosity, Fst) are Prompt 4.
+ * Each census also records population-genetics statistics per lineage (speciation/popgen.ts).
  */
+import { popGenStats } from '../speciation/popgen';
 import type { Ctx } from '../core/context';
 import type { CensusRecord, SimState } from '../core/types';
 
@@ -22,7 +23,10 @@ export function takeCensus(state: SimState): CensusRecord {
 
 export function censusPhase(ctx: Ctx): void {
   const s = ctx.state;
-  s.census.push(takeCensus(s));
+  const rec = takeCensus(s);
+  const last = s.census[s.census.length - 1];
+  rec.genetics = popGenStats(s, s.census.map((c) => c.genetics ?? {}), last ? last.tick : -1);
+  s.census.push(rec);
   const over = s.census.length - s.params.censusLength;
   if (over > 0) s.census.splice(0, over);
 }

@@ -1,4 +1,4 @@
-# Biological model guide (stage 2: lineage-specific life cycles, simulator 0.2.0)
+# Biological model guide (stage 3: genetics, development and resource economy, simulator 0.3.0)
 
 Evidence tags, as in the design spec and in the app's Model tab:
 **[E]** established biology (textbook or review consensus); **[A]** model abstraction chosen for
@@ -41,26 +41,104 @@ parameters and conditions and are not calibrated to real species.
   sporophyte, never as free agents (they are never free-living [E]).
 * **Not yet modeled:** origin of polyploids within a run (unreduced gametes), mixed-ploidy crosses, apomixis and apogamy (Prompts 4, 8).
 
-## 3. Genetics (minimal in this stage)
+## 3. Genome, inheritance and expression (stage 3)
 
-* **Modeled:** 11 loci per chromosome set: 5 quantitative trait loci (`vigour`,
-  `gametophyteVigour`, `droughtTolerance`, `reproEffort`, `phenologyShift`), 1 sex-determining
-  region (`sexUV`: U/V in dioicous bryophytes; X/Y in dioecious seed plants, XY male), 1 S-locus
-  (`sLocus`, 24 alleles, used by gametophytic self-incompatibility) and 4 neutral markers.
-* **Phase-specific expression [E in principle, A in detail]:** each locus declares the phases that
-  express it (`expressedIn`). `vigour` and `droughtTolerance` act only in sporophytes,
-  `gametophyteVigour` only in gametophytes, `reproEffort` and `phenologyShift` in both. A locus not
-  expressed in a phase reads as 0 there, so selection on gametophytes and sporophytes can differ. Meiosis
-  draws, for each locus independently, P/2 of the P parental alleles (segregation and independent
-  assortment [E]). Mutation: per locus per meiosis, `mutationRatePerLocus` = 1e-3 (range 0 to 1e-2),
-  Gaussian effect SD 0.05 trait units [S: accelerated for playability]. Mitotic mutation in clonal
-  ramets is 1/100 of that, and 1e-5 in gametes.
-* **Expression [A]:** additive mean of allele values across sets. Trait effects: carbon gain ×
-  (1 + 0.2 × the phase's vigour gene); wilting point − 0.05 × droughtTolerance; propagule output × (1 + 0.25 ×
-  reproEffort); reproductive timing shifted by 5 × phenologyShift days.
-* **Simplified:** all loci unlinked, no dominance, no epistasis, no pleiotropy, no regulatory network.
-  These are Prompt 4. Haploid gametophytes therefore already express every allele they carry, which
-  matches the haploid exposure described in the spec [E].
+Code: `src/engine/genetics/architecture.ts` (loci and traits), `genome.ts` (meiosis, syngamy,
+mutation, expression), `grn.ts` (regulatory network). Tests: `tests/genome.test.ts`.
+
+### 3.1 Architecture [A, built on E principles]
+
+* **Chromosomes and map:** 6 chromosomes per set, 120, 110, 100, 90, 80 and 80 cM long. Every
+  lineage shares this map in this stage (a lineage-specific karyotype is a later increment).
+* **Loci per chromosome set (85 in all):**
+  * 27 quantitative trait loci (QTLs) with continuous allele values (founder mean 0, SD 0.3,
+    clamped to ±4), each with a map position, a dominance coefficient *h*, the phases that express it,
+    and **pleiotropic** effects on one or more traits (e.g. `PHS1` adds +1 photosynthesis and +0.6
+    respiration; `WUE1` adds +1 water-use efficiency and −0.3 photosynthesis; `DEF1` adds +1 defense
+    and −0.3 photosynthesis). The full table is in the app (Genetics tab, "Loci in map order").
+  * 8 neutral microsatellite-like markers (`M1a`, `M1b`, `M2` … `M6`), integer alleles 0 to 31,
+    stepwise mutation. `M1a` and `M1b` are 55 cM apart on chromosome 1 (expected recombination
+    fraction 0.33 under Haldane's map) to demonstrate linkage.
+  * The sex-determining region `sexUV` (chromosome 4) and the S-locus `sLocus` (chromosome 3, 24
+    alleles), as in stage 2; neither mutates.
+  * 48 regulatory loci that set the weights, biases and baselines of the gene-regulatory network
+    (section 3.4), spread over all 6 chromosomes.
+* **Traits:** 24 heritable traits in 5 domains (morphology, physiology, phenology, reproduction,
+  life history). Each trait lists the clades in which it acts (e.g. autonomous `selfing` acts only in angiosperms, seed traits only in seed plants). A trait value of 0 is the
+  template default (the life-cycle templates already encode each clade's anatomy, so e.g.
+  `rootInvestment` in a bryophyte gametophyte acts on rhizoids, never roots); trait units are standardized (effects are multiplicative, typically
+  × exp(0.1 to 0.3 × value)).
+
+### 3.2 Inheritance [E mechanisms, A parameters]
+
+* **Meiosis** happens only where it happens in the life cycle: in sporangia of the sporophyte
+  (bryophyte capsules, lycophyte and fern sporangia, micro- and megasporangia of seed plants).
+  For each chromosome, two homologues (of the P sets) are paired at random; the number of crossovers
+  is Poisson with mean L/100 (L in cM; Haldane 1919: no interference) at uniform positions; one
+  recombinant chromatid goes to each daughter set. Chromosomes assort independently, so loci on
+  different chromosomes recombine at 0.5 and linked loci at r = ½(1 − e^(−2d)). Polyploid meiosis
+  (P = 4) pairs sets at random as bivalents (no quadrivalents, no double reduction) [A].
+* **Gametes of haploid gametophytes are mitotic** (no meiosis, no recombination): the egg or sperm
+  of a moss or fern gametophyte is a copy of the gametophyte's single set (with the low mitotic
+  mutation rate). Seed-plant pollen and embryo sacs are the products of meiosis followed by mitoses,
+  likewise [E].
+* **Syngamy** joins the egg's and sperm's sets: the zygote has P sets. Intragametophytic selfing in a
+  bisexual bryophyte or fern gametophyte joins two copies of one set, giving a sporophyte that is
+  homozygous at every locus in one generation [E: Klekowski 1969; Haufler et al. 2016].
+* **Mutation [S: accelerated]:** per locus per meiosis, `mutationRatePerLocus` = 1e-3 (range 0 to
+  1e-2). QTL alleles change by N(0, `mutationEffectSD` = 0.05). Regulatory alleles: 10% of mutations
+  are loss of function (value set to 0, removing that link), otherwise N(0, 0.1), clamped to ±4.
+  Marker alleles step ±1. Mitotic mutation (clonal ramets, gametes from haploid tissue) is 1/100 of the
+  meiotic rate. Real per-locus rates are lower (roughly 1e-8 per site; 1e-3 to 1e-4 per generation for
+  microsatellites) — the accelerated rate keeps runs of a few hundred years informative.
+
+### 3.3 Expression by ploidy and phase [E principle, A detail]
+
+* Every locus lists the phases that express it (`expressedIn`). Gametophyte-only loci (e.g. `GPH1`
+  photosynthesis, `DES1` desiccation tolerance) are invisible in sporophytes and vice versa, so
+  selection on the two generations can differ. A locus not expressed in a phase contributes 0 there.
+* **Haploid tissue (one set) expresses its single allele directly.** There is no dominance in a
+  haploid; recessive alleles are exposed to selection in every gametophyte [E].
+* **Two or more sets:** value = mean + (2h − 1) × (max − min) / 2, where h is the locus's
+  dominance coefficient for the larger allele (h = 0.5 additive; h = 1 the larger allele is
+  completely dominant; h = 0 the smaller). This applies to diploid sporophytes and to the diploid
+  gametophytes of autotetraploid lineages. **Dosage beyond two sets is not modeled.**
+* **Epistasis [A]:** three pairs of QTLs interact multiplicatively on one trait (PHS1 × PHS2 on
+  photosynthesis, coefficient −0.3, diminishing returns; MAT1 × REP1 on longevity, −0.3; DOG1 ×
+  GER1 on dormancy, +0.2). The regulatory network adds further, nonlinear, epistasis between
+  regulatory loci.
+* **Genetic correlations** arise from pleiotropy (shared loci) and from linkage disequilibrium
+  between nearby loci (e.g. PHS1 and PHS2, 6 cM apart). The Genetics tab shows the correlation
+  matrix among individuals of a lineage.
+
+### 3.4 Gene-regulatory network and development [A, inspired by artificial-life GRNs]
+
+Plants are modeled as running an inherited, bounded regulatory program, not arbitrary code.
+
+* **Signals (9):** day length, temperature, water, light, carbon status, size, age, accumulated
+  chilling, nutrient status, each scaled to about −1..1.
+* **Regulators (5):** PHOTO (photoperiod/vernalization integrator), STRESS (ABA-like water and cold
+  signalling), SUGAR (sugar/TOR-like carbon and nutrient status), AGE (developmental age, like the
+  miR156/SPL timer) and SHADE (phytochrome-like shade signal). Each activation a = tanh(bias +
+  w₁ s₁ + w₂ s₂ + c × a_other); each of these numbers is an inherited regulatory locus.
+  The biological analogies are loose: the nodes are named for the processes they stand for.
+* **Developmental modules (9):** germination, dormancy, maturation, reproduction, senescence,
+  clonal growth, root/rhizoid allocation, leaf/photosynthetic allocation, storage. Each output
+  o = sigmoid(Σ W × a + bias + 0.8 × trait baseline) in 0..1, where 0.5 reproduces the template's
+  stage-2 behaviour. Life-cycle templates read the modules: maturation thresholds × (1.5 − maturation),
+  reproductive output × (0.5 + reproduction), seed and spore chilling need × (0.5 + dormancy),
+  germination chance, clonal rates, maximum age × (1.5 − senescence), allocation fractions.
+* **Plasticity versus inherited variation:** each individual stores both its **realized** module
+  values (`dev.out`, today's signals) and its **genotypic** values (`dev.ref`, the same network in a
+  neutral reference environment, all signals 0). The inspector shows both; their difference is the
+  environmentally induced part of the phenotype.
+* **Mutation** of a regulatory locus changes one link weight or bias, which can alter several
+  modules (and so several traits) at once. Loss-of-function mutations remove a link.
+* **Safety limits:** fixed size (5 regulators, 9 modules, 48 parameters), weights clamped to ±4,
+  bounded activations (tanh, sigmoid), and one synchronous update every 2 days for active individuals
+  and every 5 days for seeds (staggered by individual id). There is no loop or executable code.
+* **Dormant stress quiescence:** an active vascular plant whose dormancy module exceeds 0.9 (e.g. in
+  drought) becomes quiescent.
 
 ## 4. World and environment
 
@@ -69,7 +147,7 @@ parameters and conditions and are not calibrated to real species.
 | Grid | Square cells (`cellSize_m` 1 m; 0.1 to 100) with index `y × width + x` and label `Cxx-yy`; default 48 × 32 cells | One weather draw per day for the whole world | `width`, `height` | [A] |
 | Patches | Voronoi mosaic of meadow, woodland, rock outcrop, wet hollow (14 patches by default; at least one of each); 4% boulders on other patches | Patch edges are sharp | `patchCount` 14 | [A] |
 | Gradients | Moisture (wetness index) rises from dry upland (north) to valley (south); canopy openness rises from shaded west to open east; elevation falls 40 m north to south | Static | — | [A] |
-| Substrate | Soil or rock. Rock holds 6 mm of water; vascular founders and seeds need soil; bryophytes grow on both | No soil chemistry yet (Prompt 5) | — | [A] |
+| Substrate | Soil or rock. Rock holds 6 mm of water; vascular founders and seeds need soil; bryophytes grow on both | Soil fertility, available nutrients and mineral stress layers (section 5); no pH or separate N and P | — | [A] |
 | Weather | Two-state wet/dry Markov chain, gamma rainfall amounts (Richardson 1981); temperature = seasonal sinusoid + AR(1) anomaly, 1.5 °C cooler on wet days; humidity; dew on clear humid days | No lapse rate yet; no frost hardening | `wetAfterWet` 0.62, `wetAfterDry` 0.32, `rainShape` 0.8, `rainScale_mm` 6, `meanTemp_C` 10, `tempAmplitude_C` 10, `tempLag_d` 28 | [E] method, [A] values |
 | Day length | Astronomical day length from latitude and declination (Cooper 1969); default latitude 45° N | — | `latitude_deg` | [E] |
 | Light | PAR above canopy scales with day length and season, × 0.45 on wet days; cell canopy openness; Beer–Lambert attenuation by leaf area of taller plants in the same cell | Plants shade only their own cell | `canopyExtinctionK` 0.5 (0.3 to 0.9) | [E] physics, [A] strata |
@@ -77,25 +155,56 @@ parameters and conditions and are not calibrated to real species.
 | Surface water film | Index 0 to 1 and duration in hours, from rain (rain/3 mm), dew (0.55), and saturated soil (≥ 0.6); scaled by wetness. **Separate from soil moisture.** | No film thickness | `filmThreshold` 0.5, `filmMinHours` 2 h | [A] |
 | Pollinator field | Activity 0 to 1: warm (above 8 °C), dry, open cells are visited more | Insects are a field, not agents | — | [A] |
 
-## 5. Physiology, growth and mortality
+## 5. Physiology, resource economy and mortality (stage 3)
 
-* **Carbon gain [A]:** photosynthetic area × `maxGain_gC_m2_d` × light response I/(I + 10) ×
-  temperature response (triangular between `tBase_C`, `tOpt_C` and 35 °C) × water response × vigour.
-  Factors multiply (limitation, not addition).
-* **Respiration [A]:** biomass × `resp_d` × Q10^((T − 15)/10), Q10 = 2; 10% while dormant.
-* **Water [A]:** vascular stages respond to soil moisture between a wilting fraction (`wilt`) and 0.5.
-  Poikilohydric stages (moss protonema and gametophores, fern prothalli) are active only when the
-  cell has a film above 0.15 or wet soil; otherwise dormant, counting dry days against
-  `desiccationTolerance_d` [E: desiccation tolerance of bryophytes].
-* **Attached sporophytes [E]:** draw carbon each day from their gametophyte host (moss sporophyte,
-  young lycophyte and fern sporophytes). Endosporic gametophytes live on spore reserves [E].
-* **Growth [A]:** 80% of positive labile carbon is invested per day, 75% conversion, scaled by room
-  below the stage's biomass ceiling. Height and photosynthetic area follow from biomass.
-* **Mortality [A]:** daily hazard = stage background + stress² × 0.05 + senescence (beyond
-  `maxAge_d` in the stage) + frost kill of active tissue below `frostKill_C`. Stress accumulates
-  from drought, long desiccation and severe carbon starvation. Dependants die with their host.
-* **Crowding [A]:** per-cell slots: 6 gametophyte-sized, 4 sporophyte plants, 6 seeds, at most 2
-  moss gametophytes; 12,000 individuals in total.
+Code: `src/engine/ecology/physiology.ts`, `development.ts`, `mortality.ts`. Each individual has
+pools of labile carbon (`carbon_gC`), storage carbon (`storage_gC`), structural biomass and a daily
+nutrient-supply factor (`nutrientStatus`), and a composition (fractions of biomass in roots or
+rhizoids, in photosynthetic tissue, and in stem or support).
+
+* **Carbon gain [A]:** photosynthetic area × `maxGain_gC_m2_d` × exp(0.12 × photosynthesis trait)
+  × light response I/(I + 10) × temperature response × water response × **nutrient factor** ×
+  **mineral-stress factor**. Factors multiply (Liebig-style co-limitation, not addition). Area
+  follows from biomass × leaf fraction × specific area (trait `photosyntheticSurface`, `branching`).
+* **Water [A]:** vascular plants respond to soil moisture between a wilting fraction and 0.5; the
+  wilting fraction falls with the `waterUse` trait and with more roots. Poikilohydric stages
+  (bryophyte gametophytes, fern prothalli) are active only when hydrated by a water film or wet soil
+  and survive dry spells for `desiccationTolerance_d` × exp(0.3 × desiccationTolerance) days [E].
+* **Mineral nutrients [A]:** each cell has a fertility (patch-based: woodland 0.8, meadow 0.65, wet
+  hollow 0.85, rock outcrop 0.25) and an available pool `soilNutrients` (0..1). Growth removes
+  0.0015 units per gC of new biomass per m²; the pool recovers toward fertility at
+  `nutrientResupply_d` = 0.01 per day (mineralization, weathering). Supply factor:
+  * **free-living vascular sporophytes (roots):** 1 − exp(−3 × soil × root fraction / 0.3 ×
+    uptake efficiency);
+  * **gametophytes and bryophytes (no vascular roots; rhizoids and whole-surface uptake from the
+    water film and soil solution) [E: bryophytes absorb nutrients over their surface]:**
+    1 − exp(−3 × (0.5 soil + 0.5 film) × rhizoid term × efficiency). Bryophytes are never given roots.
+  * Dependants (attached sporophytes, endosporic gametophytes, seeds) are supplied by host, spore or
+    seed reserves.
+* **Mineral and salinity stress [A]:** a cell layer `mineralStress` (rock 0.45, wet hollow 0.3) cuts
+  carbon gain by up to 60%, less for plants with high `mineralTolerance`.
+* **Respiration [A]:** biomass × `resp_d` × exp(0.12 × respiration trait) × (1 + 0.05 × defense) ×
+  Q10^((T − 15)/10), Q10 = 2; 10% while dormant.
+* **Growth and allocation [A]:** 80% of positive labile carbon is invested per day (scaled by room
+  below the stage ceiling). A share (20% × storage module) goes to storage at 90% efficiency; the rest
+  becomes biomass at 75% conversion, split between roots/rhizoids (root module: 5 to 60% for roots,
+  1 to 15% for rhizoids), photosynthetic tissue (15 to 85%) and stem.
+* **Storage [A]:** filled from surplus, drawn on first in deficit; capped at half the biomass.
+* **Reproductive costs [A]:** every spore, pollen grain, megaspore, gemma (`UNIT_COST_GC`) and seed
+  (seed reserve × exp(0.2 × `propaguleSize` trait)) is paid from the parent's labile carbon.
+* **Defense and stress response [A]:** the `defense` trait lowers the background mortality hazard
+  × exp(−0.25 × defense) but raises respiration; `thermalTolerance` lowers the frost-kill threshold by
+  2 °C per unit and raises the temperature optimum; `longevity` and the senescence module set
+  maximum age.
+* **Tissue turnover [A]:** free-living individuals lose 0.02% of structural biomass per day.
+* **Trade-offs (no plant can maximize everything):** pleiotropic costs (photosynthesis ↔ respiration,
+  water-use efficiency ↔ photosynthesis, desiccation tolerance ↔ photosynthesis, defense ↔
+  photosynthesis and respiration), allocation fractions that sum to 1, reproductive carbon paid
+  out of growth, and epistasis with diminishing returns. A test checks that a high-defense plant
+  grows less than the same plant without it.
+* **Mortality [A]:** daily hazard = stage background × exp(−0.25 × defense) + stress² × 0.05 +
+  senescence beyond maximum age + frost kill of active tissue. Dependants die with their host.
+* **Crowding [A]:** per-cell slots as in stage 2; 12,000 individuals in total.
 
 ## 6. Lineage templates (14 test organisms in 5 clades)
 
@@ -244,6 +353,27 @@ each lineage and propagule kind (the largest), so abundant moss spores cannot cr
 megaspores. Wind pollination by dioecious lineages averages the pollen cloud over a 9 × 9-cell
 neighbourhood (`pollenCloudRadius_cells` 4); the conifer uses its own cell only.
 
+## 9. Population genetics (stage 3)
+
+Code: `src/engine/speciation/popgen.ts`; computed at every census (every `censusInterval` = 30 d)
+for each lineage from living non-seed individuals, using the 8 neutral markers.
+
+| Statistic | Definition | Notes |
+| --- | --- | --- |
+| Allele frequencies, allelic richness | Per marker, over gene copies (each chromosome set is one copy) | Marker `M1a` table stored for display |
+| He | Unbiased expected heterozygosity n/(n − 1)(1 − Σp²), averaged over markers (Nei 1973) | Gametophytes and sporophytes both contribute gene copies |
+| Ho | Share of heterozygous markers among individuals with ≥ 2 sets | Haploid gametophytes are never scored as heterozygous |
+| F_IS | 1 − Ho / He(sporophyte copies) (Wright 1951) | Selfing raises it; in bryophytes intragametophytic selfing makes F = 1 |
+| F_ST, Nm | (H_T − H_S)/H_T among the 4 map quadrants with ≥ 5 individuals; Nm = (1/F_ST − 1)/4 | Nm assumes Wright's island model at equilibrium [A] |
+| Ne (harmonic) | Harmonic mean of the number of breeders over recent censuses | Captures bottlenecks |
+| Ne (variance) | Crow and Denniston (1988): (N k̄ − 1)/(k̄ − 1 + V_k/k̄) from offspring counts of breeders since the last census | n/a when too few offspring |
+| Selfing share | Share of sexually produced individuals born since the last census whose origin event is selfing: intragametophytic selfing (egg and sperm from one gametophyte) or self-pollination in seed plants. Sporophytic selfing between sibling gametophytes is not counted [A] | |
+
+Drift, bottlenecks, founder effects and gene flow are not imposed: they **emerge** from individual
+reproduction, dispersal and death. Tests demonstrate Wright–Fisher drift in small populations,
+founder effects (2 founders carry fewer alleles than 40), F_IS ≈ 1 for fully homozygous sporophytes,
+and high F_ST for demes fixed for different alleles.
+
 ## Sources
 
 Carried from the design spec bibliography; † were opened when the spec was written. Numbers in this
@@ -268,3 +398,16 @@ stage are not calibrated against these sources; they inform structure and direct
 * Richardson (1981). Stochastic simulation of daily precipitation, temperature, and solar radiation. *Water Resources Research* 17(1).
 * Cooper (1969). The absorption of radiation in solar stills. *Solar Energy* 12: 333–346 (solar declination formula).
 * OpenStax, *Biology 2e*, 26.2 Gymnosperms.
+* Haldane (1919). The combination of linkage values and the calculation of distances between the loci of linked factors. *Journal of Genetics* 8: 299–309.
+* Falconer and Mackay (1996). *Introduction to Quantitative Genetics*, 4th ed. Longman.
+* Lynch and Walsh (1998). *Genetics and Analysis of Quantitative Traits*. Sinauer.
+* Hartl and Clark (2007). *Principles of Population Genetics*, 4th ed. Sinauer.
+* Nei (1973). Analysis of gene diversity in subdivided populations. *PNAS* 70: 3321–3323.
+* Wright (1951). The genetical structure of populations. *Annals of Eugenics* 15: 323–354.
+* Crow and Denniston (1988). Inbreeding and variance effective population numbers. *Evolution* 42: 482–495.
+* Klekowski (1969). Reproductive biology of the Pteridophyta. III. A study of the Blechnaceae. *Botanical Journal of the Linnean Society* 62: 361–377 (intragametophytic selfing).
+* Haufler, Pryer, Schuettpelz, Sessa, Farrar, Moran, Schneller, Watkins and Windham (2016). Sex and the single gametophyte: revising the homosporous vascular plant life cycle in light of contemporary research. *BioScience* 66: 928–937.
+* Proctor, Oliver, Wood, Alpert, Stark, Cleavitt and Mishler (2007). Desiccation-tolerance in bryophytes: a review. *The Bryologist* 110: 595–621.
+* Taiz, Zeiger, Møller and Murphy (2015). *Plant Physiology and Development*, 6th ed. Sinauer (resource allocation, ABA and photoperiod signalling, phytochrome shade responses).
+* Wang (2014). Regulation of flowering time by the miR156-mediated age pathway. *Journal of Experimental Botany* 65: 4723–4730.
+* Bloom, Chapin and Mooney (1985). Resource limitation in plants: an economic analogy. *Annual Review of Ecology and Systematics* 16: 363–392.

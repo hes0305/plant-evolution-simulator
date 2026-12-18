@@ -1,23 +1,32 @@
 /**
- * Daily carbon and water physiology [A] (design spec section 3.3).
+ * Daily resource economy [A] (design spec section 3.3; stage 3).
  *
- * Carbon gain = photosynthetic area x maximum rate x light response x temperature response x water
- * response x (1 + 0.2 x vigour), where vigour is the phase-specific vigour gene.
- * Mycoheterotrophic stages (clubmoss gametophytes) gain carbon from the soil fungus instead. Limitation is multiplicative, not additive, so no single favourable
- * factor compensates for a missing one. Light reaching an individual is attenuated by the leaf area
- * of taller individuals in the same cell (Beer–Lambert, k = canopyExtinctionK).
- * Respiration = biomass x resp_d x Q10^((T - 15)/10), Q10 = 2.
- * Poikilohydric stages (bryophyte gametophytes, fern prothalli) are active only while hydrated by
- * the film or wet ground; otherwise they are dormant and count desiccated days.
- * Non-photosynthetic stages draw carbon from their host (attached sporophytes) or from stored
- * reserves (endosporic gametophytes, seeds).
- * Simplified: no nitrogen or phosphorus budget, no plant water depletion of the soil bucket, no
- * explicit allocation to organs (that is the regulatory network of Prompt 4).
+ * Per individual and day, in this order:
+ *  1. Signals and the gene-regulatory network (development.ts): the network reads day length,
+ *     temperature, water, light, carbon, size, age, chilling and nutrient status.
+ *  2. Acquisition. Carbon gain = photosynthetic area x maximum rate x light response x temperature
+ *     response x water response x nutrient factor x mineral-stress factor, all multiplicative (no
+ *     favourable factor compensates for a missing one). Light is attenuated by taller plants'
+ *     leaf area in the cell (Beer-Lambert). Mineral nutrients: vascular sporophytes take them up
+ *     through roots (factor 1 - exp(-3 x soil nutrients x root fraction / 0.3 x uptake trait));
+ *     bryophyte gametophytes and other rootless stages only by surface and rhizoid uptake from
+ *     soil solution and the water film. Mycoheterotrophic stages gain carbon from the fungus.
+ *  3. Costs. Maintenance respiration (Q10 = 2) scaled by the respiration trait and by defense;
+ *     construction costs (only 75% of invested carbon becomes tissue); a small tissue turnover.
+ *  4. Allocation of new growth to roots or rhizoids, leaves and stems (development modules), and
+ *     of surplus carbon to storage (storage module). A deficit draws on storage before tissue.
+ *  5. Soil nutrients taken up are removed from the cell (resupplied in the fields phase).
+ * Trade-offs: allocation fractions sum to 1; the physiology QTLs are pleiotropic with opposing
+ * effects (e.g. photosynthesis raises respiration; drought tolerance lowers photosynthesis); defense
+ * and storage cost carbon; reproduction draws on the same carbon pool.
+ * Simplified: one nutrient pool (nitrogen-like), no explicit plant water balance (soil moisture
+ * sets a water factor), no root competition beyond the shared cell nutrient pool.
  */
 import type { Ctx } from '../core/context';
 import type { Individual } from '../core/types';
 import { stageDef, updateSize } from '../organisms/individual';
 import { soilMoistureFraction } from '../environment/world';
+import { signalsFor, stepDevelopment, mod, allocation, hasRoots, DEFAULT_ROOT, DEFAULT_RHIZOID } from './development';
 
 export function tempResponse(t: number, base: number, opt: number, max = 35): number {
   if (t <= base || t >= max) return 0;
@@ -30,13 +39,29 @@ export function isHydrated(ctx: Ctx, ind: Individual): boolean {
   return L.film[ind.cell] > 0.15 || (L.substrate[ind.cell] === 0 && soilMoistureFraction(ctx.state.world, ind.cell) > 0.55);
 }
 
+/** Soil nutrients removed per gC of new structural tissue per m2 of cell [A]. */
+const NUTRIENT_PER_GC = 0.0015;
 /**
- * Heritable vigour multiplier. Vigour genes are phase-specific: sporophytes express `vigour`,
- * gametophytes `gametophyteVigour` (the other is 0 in that phase; see genetics/genome.ts).
+ * The regulatory network is updated every GRN_INTERVAL_D days for active individuals and every
+ * GRN_SEED_INTERVAL_D days for dormant seeds, staggered by individual id [A: a performance limit;
+ * the network is a slow regulator, so a 2-day step changes little].
  */
-export function vigourFactor(ind: Individual): number {
-  const v = ind.phase === 'gametophyte' ? (ind.traits.gametophyteVigour ?? 0) : (ind.traits.vigour ?? 0);
-  return Math.max(0.2, 1 + 0.2 * v);
+export const GRN_INTERVAL_D = 2;
+export const GRN_SEED_INTERVAL_D = 5;
+/** Daily tissue turnover (fraction of structural biomass) [A]. */
+const TURNOVER_D = 0.0002;
+
+const r7 = (x: number) => (Math.round(x * 1e7) / 1e7 || 0);
+
+/** Mineral-nutrient supply factor 0..1 for an individual in a cell. */
+export function nutrientFactor(ctx: Ctx, ind: Individual, rooted: boolean): number {
+  const L = ctx.state.world.layers;
+  const soil = L.soilNutrients[ind.cell];
+  const eff = Math.exp(0.2 * (ind.traits.nutrientUptake ?? 0));
+  if (rooted) return 1 - Math.exp(-3 * soil * (ind.size.rootFraction / DEFAULT_ROOT) * eff);
+  // Surface and rhizoid uptake (bryophytes, prothalli): soil solution plus the water film.
+  const surface = 0.5 * soil + 0.5 * Math.min(1, L.film[ind.cell] + 0.3);
+  return 1 - Math.exp(-3 * surface * (0.8 + 0.2 * ind.size.rootFraction / DEFAULT_RHIZOID) * eff);
 }
 
 export function physiologyPhase(ctx: Ctx): void {
@@ -46,60 +71,88 @@ export function physiologyPhase(ctx: Ctx): void {
   const k = state.params.canopyExtinctionK;
   const cellArea = state.world.cellSize_m ** 2;
   const q10 = Math.pow(2, (w.tmean_C - 15) / 10);
+  const cold = w.tmean_C < 5;
+  const chillReset = ctx.cal.dayOfYear === 182;
 
   for (const [cell, members] of ctx.byCell) {
+    const moist = soilMoistureFraction(state.world, cell);
     // Light: sort by height, accumulate leaf area of taller plants.
     const byHeight: Individual[] = [];
     for (const m of members) {
       if (!m.alive) continue;
-      if (stageDef(ctx, m).lifestyle === 'seed') {
-        // Dormant seeds only respire from their reserves.
+      const sd = stageDef(ctx, m);
+      if (sd.lifestyle === 'seed') {
+        // Dormant seeds respire from their reserves; their network still reads temperature, water and chilling.
         m.health.dormant = true;
-        m.resources.carbon_gC = Math.max(0, Math.round((m.resources.carbon_gC - m.size.biomass_gC * stageDef(ctx, m).physiology.resp_d * 0.1) * 1e7) / 1e7);
+        m.resources.carbon_gC = Math.max(0, r7(m.resources.carbon_gC - m.size.biomass_gC * sd.physiology.resp_d * 0.1));
+        if ((state.tick + m.id) % GRN_SEED_INTERVAL_D === 0) stepDevelopment(m, signalsFor(ctx, m, sd, { moisture: moist, hydrated: false, lightRel: 0.5, nutrientStatus: 0.5 }));
         continue;
       }
       byHeight.push(m);
     }
     byHeight.sort((a, b) => b.size.height_m - a.size.height_m || a.id - b.id);
-    let laiAbove = 0;
     const parTop = w.par_mol * L.canopyOpenness[cell];
-    const moist = soilMoistureFraction(state.world, cell);
+    let laiAbove = 0;
+    const mineral = L.mineralStress[cell];
+    let nutrientDraw = 0;
+
     for (const ind of byHeight) {
       const sd = stageDef(ctx, ind);
       const ph = sd.physiology;
+      const t = ind.traits;
       const light = parTop * Math.exp(-k * laiAbove);
       if (sd.lifestyle === 'freeLiving' && ind.size.leafArea_m2 > 0) laiAbove += ind.size.leafArea_m2 / cellArea;
+      if (cold && !chillReset) ind.reproduction.chillDays++;
+      else if (chillReset) ind.reproduction.chillDays = 0;
 
+      // Water.
+      const rooted = hasRoots(ind, sd);
+      const hydrated = sd.poikilohydric ? isHydrated(ctx, ind) : moist > 0.3;
       let dormant = false;
       let waterF = 1;
       if (sd.poikilohydric) {
-        dormant = !isHydrated(ctx, ind);
+        dormant = !hydrated;
       } else if (sd.lifestyle === 'freeLiving') {
-        const wilt = Math.max(0.02, ph.wilt - 0.05 * (ind.traits.droughtTolerance ?? 0));
+        const rootShift = rooted ? 0.08 * (ind.size.rootFraction / DEFAULT_ROOT - 1) : 0;
+        const wilt = Math.max(0.02, ph.wilt - 0.05 * (t.waterUse ?? 0) - rootShift);
         waterF = Math.max(0, Math.min(1, (moist - wilt) / Math.max(0.05, 0.5 - wilt)));
       }
-      if (sd.lifestyle === 'seed') dormant = true;
+
+      // Nutrients: dependants (attached, endosporic) are supplied by host or spore reserves.
+      const nF = sd.lifestyle === 'freeLiving' ? nutrientFactor(ctx, ind, rooted) : 1;
+      ind.resources.nutrientStatus = (Math.round(nF * 1e4) / 1e4 || 0);
+
+      // Regulatory network.
+      if ((state.tick + ind.id) % GRN_INTERVAL_D === 0) {
+        stepDevelopment(ind, signalsFor(ctx, ind, sd, { moisture: moist, hydrated, lightRel: parTop > 0 ? light / Math.max(1e-6, w.par_mol) : 0, nutrientStatus: nF }));
+      }
+      // Plastic stress dormancy (quiescence) of active vascular plants when the dormancy module is very high.
+      if (!sd.poikilohydric && sd.lifestyle === 'freeLiving' && mod(ind, 'dormancy') > 0.9) dormant = true;
       ind.health.dormant = dormant;
 
       // Desiccation and drought stress.
       if (sd.poikilohydric) {
         ind.health.dryDays = dormant ? ind.health.dryDays + 1 : 0;
-        if (ind.health.dryDays > ph.desiccationTolerance_d) ind.health.stress = Math.min(1, ind.health.stress + 0.02);
+        if (ind.health.dryDays > ph.desiccationTolerance_d * Math.exp(0.3 * (t.desiccationTolerance ?? 0))) ind.health.stress = Math.min(1, ind.health.stress + 0.02);
       } else if (sd.lifestyle === 'freeLiving' && waterF < 0.15 && w.tmean_C > ph.tBase_C) {
         ind.health.stress = Math.min(1, ind.health.stress + 0.01);
       }
 
-      const tF = tempResponse(w.tmean_C, ph.tBase_C, ph.tOpt_C);
+      const tOpt = ph.tOpt_C + (t.thermalTolerance ?? 0);
+      const tF = tempResponse(w.tmean_C, ph.tBase_C, Math.max(ph.tBase_C + 2, tOpt));
+      const mF = 1 - mineral * 0.6 * Math.exp(-0.5 * (t.mineralTolerance ?? 0));
+      const photoF = Math.exp(0.12 * (t.photosynthesis ?? 0));
       let gain = 0;
       if (sd.photosynthetic && !dormant) {
         const lightF = light / (light + 10);
-        gain = ind.size.leafArea_m2 * ph.maxGain_gC_m2_d * lightF * tF * waterF * vigourFactor(ind);
+        gain = ind.size.leafArea_m2 * ph.maxGain_gC_m2_d * photoF * lightF * tF * waterF * nF * mF;
       } else if (sd.mycoheterotrophic && !dormant) {
-        // Subterranean gametophyte fed by its mycorrhizal fungus [A]: maxGain is per gram of biomass
+        // Subterranean gametophyte fed by its mycorrhizal fungus: maxGain is per gram of biomass
         // at full soil inoculum; the gain scales with the local inoculum and temperature.
-        gain = ind.size.biomass_gC * ph.maxGain_gC_m2_d * L.mycorrhiza[ind.cell] * tF * vigourFactor(ind);
+        gain = ind.size.biomass_gC * ph.maxGain_gC_m2_d * L.mycorrhiza[ind.cell] * tF * photoF;
       }
-      const resp = ind.size.biomass_gC * ph.resp_d * q10 * (dormant ? 0.1 : 1);
+      const respF = Math.exp(0.12 * (t.respiration ?? 0)) * (1 + 0.05 * Math.max(0, t.defense ?? 0));
+      const resp = ind.size.biomass_gC * ph.resp_d * respF * q10 * (dormant ? 0.1 : 1);
       ind.resources.carbon_gC += gain - resp;
 
       // Attached sporophytes draw from their host.
@@ -107,37 +160,56 @@ export function physiologyPhase(ctx: Ctx): void {
         const host = ctx.byId.get(ind.hostId);
         if (host && host.alive) {
           const demand = resp + ind.size.biomass_gC * 0.03 + 0.0005;
-          const t = Math.min(demand, Math.max(0, host.resources.carbon_gC) * 0.25);
-          host.resources.carbon_gC -= t;
-          ind.resources.carbon_gC += t;
+          const tr = Math.min(demand, Math.max(0, host.resources.carbon_gC) * 0.25);
+          host.resources.carbon_gC -= tr;
+          ind.resources.carbon_gC += tr;
         }
       }
 
-      // Growth toward the stage ceiling; deficits consume tissue.
+      // Growth and allocation toward the stage ceiling.
       if (ind.resources.carbon_gC > 0 && !dormant && ph.maxBiomass_gC > 0 && sd.lifestyle !== 'endosporic') {
         const room = Math.max(0, 1 - ind.size.biomass_gC / ph.maxBiomass_gC);
-        const g = ind.resources.carbon_gC * 0.8 * room;
-        ind.size.biomass_gC += 0.75 * g;
-        ind.resources.carbon_gC -= g;
+        const invest = ind.resources.carbon_gC * 0.8 * room;
+        const toStore = sd.lifestyle === 'freeLiving' ? invest * 0.2 * mod(ind, 'storage') : 0;
+        const dB = 0.75 * (invest - toStore);
+        ind.resources.carbon_gC -= invest;
+        ind.resources.storage_gC += 0.9 * toStore;
+        if (dB > 0) {
+          const [ra, la] = allocation(ind, sd);
+          const B = ind.size.biomass_gC;
+          ind.size.rootFraction = (Math.round((ind.size.rootFraction * B + ra * dB) / (B + dB) * 1e4) / 1e4 || 0);
+          ind.size.leafFraction = (Math.round((ind.size.leafFraction * B + la * dB) / (B + dB) * 1e4) / 1e4 || 0);
+          ind.size.biomass_gC = B + dB;
+          if (sd.lifestyle === 'freeLiving') nutrientDraw += dB * NUTRIENT_PER_GC;
+        }
       }
+      if (sd.lifestyle === 'freeLiving') ind.size.biomass_gC -= ind.size.biomass_gC * TURNOVER_D;
       if (ind.resources.carbon_gC < 0 && sd.lifestyle !== 'endosporic' && sd.lifestyle !== 'seed') {
-        // A deficit consumes tissue. Only a severe deficit (above 0.2% of biomass per day, e.g. deep
-        // shade) counts as starvation stress; a slow winter deficit in an evergreen does not.
+        // A deficit draws on storage first, then consumes tissue. Only a severe deficit (above 0.2%
+        // of biomass per day, e.g. deep shade) counts as starvation stress.
+        const fromStore = Math.min(ind.resources.storage_gC, -ind.resources.carbon_gC);
+        ind.resources.storage_gC -= fromStore;
+        ind.resources.carbon_gC += fromStore;
         const severe = -ind.resources.carbon_gC > 0.002 * ind.size.biomass_gC;
         ind.size.biomass_gC = Math.max(0, ind.size.biomass_gC + ind.resources.carbon_gC);
         ind.resources.carbon_gC = 0;
         if (severe && !dormant) ind.health.stress = Math.min(1, ind.health.stress + 0.005);
       }
-      // Storage ceiling: labile carbon cannot exceed biomass (excess is lost as turnover).
-      if (ind.resources.carbon_gC > ind.size.biomass_gC && sd.lifestyle !== 'endosporic' && sd.lifestyle !== 'seed') ind.resources.carbon_gC = ind.size.biomass_gC;
+      // Storage ceilings: labile carbon <= biomass; reserves <= half the biomass.
+      if (sd.lifestyle !== 'endosporic' && sd.lifestyle !== 'seed') {
+        if (ind.resources.carbon_gC > ind.size.biomass_gC) ind.resources.carbon_gC = ind.size.biomass_gC;
+        if (ind.resources.storage_gC > 0.5 * ind.size.biomass_gC) ind.resources.storage_gC = 0.5 * ind.size.biomass_gC;
+      }
 
       if (!dormant && tF > 0) ind.activeDays++;
       if (!dormant && gain > resp) ind.health.stress = Math.max(0, ind.health.stress - 0.01);
-      ind.resources.carbon_gC = Math.round(ind.resources.carbon_gC * 1e7) / 1e7;
-      ind.size.biomass_gC = Math.round(ind.size.biomass_gC * 1e7) / 1e7;
-      ind.health.stress = Math.round(ind.health.stress * 1e4) / 1e4;
+      ind.resources.carbon_gC = r7(ind.resources.carbon_gC);
+      ind.resources.storage_gC = r7(ind.resources.storage_gC);
+      ind.size.biomass_gC = r7(ind.size.biomass_gC);
+      ind.health.stress = (Math.round(ind.health.stress * 1e4) / 1e4 || 0);
       updateSize(ctx, ind);
     }
+    if (nutrientDraw > 0) L.soilNutrients[cell] = Math.max(0, (Math.round((L.soilNutrients[cell] - nutrientDraw / cellArea) * 1e5) / 1e5 || 0));
   }
 }
 
@@ -148,5 +220,5 @@ export function lightPhase(ctx: Ctx): void {
   for (const ind of ctx.state.individuals) {
     if (ind.alive) L.leafArea_m2[ind.cell] += ind.size.leafArea_m2;
   }
-  for (let c = 0; c < L.leafArea_m2.length; c++) L.leafArea_m2[c] = Math.round(L.leafArea_m2[c] * 1e5) / 1e5;
+  for (let c = 0; c < L.leafArea_m2.length; c++) L.leafArea_m2[c] = (Math.round(L.leafArea_m2[c] * 1e5) / 1e5 || 0);
 }

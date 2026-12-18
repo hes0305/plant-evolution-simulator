@@ -12,7 +12,7 @@
  * one seed per ovule; self-compatible (the perennial herb template carries gametophytic SI).
  */
 import type { LifeCycleTemplate } from './types';
-import { phys, reproMultiplier, moisture, isSoil, founderGenome } from './common';
+import { phys, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor } from './common';
 import { seedPlantTemplate } from './seedPlant';
 import { createIndividual, daysInStage, kill, setStage, freeSlots } from '../organisms/individual';
 import { initiateOvules, animalPollination, autonomousSelfing, fertilizeOvules, matureSeeds } from '../reproduction/seedPlants';
@@ -113,9 +113,9 @@ export const annualHerb: LifeCycleTemplate = {
     const d = ctx.cal.dayOfYear;
     if (ind.stage === 'seed') {
       if (w.tmean_C < 5) ind.reproduction.chillDays++;
-      if (ind.reproduction.chillDays >= tp.chillDaysRequired && d >= tp.germinationFirstDay && d < tp.germinationLastDay
-        && w.tmean_C > 8 && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > 0.35 && freeSlots(ctx, ind.cell, 'large') > 0) {
-        ind.resources.carbon_gC = tp.seedReserve_gC;
+      if (ind.reproduction.chillDays >= chillNeed(ind, tp.chillDaysRequired) && d >= tp.germinationFirstDay && d < tp.germinationLastDay
+        && w.tmean_C > 8 && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > 0.35 && freeSlots(ctx, ind.cell, 'large') > 0 && germinates(ctx, ind)) {
+        ind.resources.carbon_gC = Math.max(0, ind.resources.carbon_gC);
         ind.size.biomass_gC = 0.01;
         setStage(ctx, ind, 'seedling', 'germinate');
       }
@@ -123,17 +123,17 @@ export const annualHerb: LifeCycleTemplate = {
     }
     if (d >= tp.endOfSeasonDay) { kill(ctx, ind, 'annualSenescence'); return; }
     if (ind.stage === 'seedling') {
-      if (ind.activeDays >= tp.vegetativeAfter_activeDays) setStage(ctx, ind, 'vegetative', 'grow');
+      if (ind.activeDays >= tp.vegetativeAfter_activeDays * maturity(ind)) setStage(ctx, ind, 'vegetative', 'grow');
     } else if (ind.stage === 'vegetative') {
       const longDay = w.dayLength_h >= tp.floweringDayLength_h || d >= tp.floweringLatestDay;
-      if (longDay && ind.size.biomass_gC >= tp.floweringMinBiomass_gC) {
+      if (longDay && ind.size.biomass_gC >= tp.floweringMinBiomass_gC * maturity(ind)) {
         setStage(ctx, ind, 'flowering', 'grow');
         const n = Math.max(2, Math.min(tp.maxOvules, Math.round(ind.size.biomass_gC * tp.ovulesPerGramBiomass * reproMultiplier(ind))));
         initiateOvules(ctx, ind, n);
       }
     } else if (ind.stage === 'flowering') {
       if (daysInStage(ctx, ind) >= tp.flowering_d) {
-        autonomousSelfing(ctx, ind, tp.autonomousSelfing);
+        autonomousSelfing(ctx, ind, Math.min(1, tp.autonomousSelfing * Math.exp(0.4 * (ind.traits.selfing ?? 0))));
         setStage(ctx, ind, 'fruiting', 'grow');
       }
     }
@@ -155,14 +155,16 @@ export const annualHerb: LifeCycleTemplate = {
     fertilizeOvules(ctx, ind, tp.pollenTube_d);
     if (ind.stage !== 'fruiting') return;
     matureSeeds(ctx, ind, tp.seedMaturation_d, tp.flowering_d + 1, (ov, gen) => {
+      const reserve = seedReserve(ind, tp.seedReserve_gC);
+      ind.resources.carbon_gC -= reserve;
       const seed = createIndividual(ctx, {
         templateId: 'annualHerb', lineageId: ind.lineageId, stage: 'seed', genome: ov.embryo!, cell: ind.cell,
         motherId: ind.id, fatherId: ov.pollenParentId, originEvent: ov.selfed ? 'selfing' : 'syngamy',
-        carbon_gC: tp.seedReserve_gC, biomass_gC: 0.01, generationIndex: gen.generationIndex, lineageZygoteTick: gen.lineageZygoteTick,
+        carbon_gC: reserve, biomass_gC: 0.01, generationIndex: gen.generationIndex, lineageZygoteTick: gen.lineageZygoteTick,
         via: 'seedMaturation',
       });
       seed.reproduction.seedTissue = { nutritive: 'endosperm', nutritivePloidy: ov.nutritivePloidy ?? (3 * ind.ploidy) / 2 };
-      seed.dispersing = { kernelMean_m: tp.seedKernelMean_m, windBiased: false };
+      seed.dispersing = { kernelMean_m: tp.seedKernelMean_m * dispersalFactor(ind), windBiased: false };
     });
     if (ind.reproduction.ovules.length === 0) kill(ctx, ind, 'senescenceAfterSeedRelease');
   },

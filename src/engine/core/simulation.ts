@@ -17,7 +17,7 @@ import { SIM_VERSION, SCHEMA_VERSION, defaultParams, defaultScenario, type Scena
 import { logEvent, count } from './events';
 import { createWorld, cellIndex } from '../environment/world';
 import { drawWeather, initialWeather } from '../environment/weather';
-import { updateHydrology, updatePollinators } from '../environment/hydrology';
+import { updateHydrology, updatePollinators, updateNutrients } from '../environment/hydrology';
 import { physiologyPhase, lightPhase } from '../ecology/physiology';
 import { mortalityPhase, killOrphans } from '../ecology/mortality';
 import { waterFilmFertilizationPhase } from '../reproduction/waterFilmFertilization';
@@ -52,8 +52,8 @@ export const PIPELINE: PhaseDef[] = [
   } },
   { id: 'hydrology', label: 'Soil water and surface water film', spec: '5 Hydrology', run: (ctx) => updateHydrology(ctx.state.world, ctx.state.weather, ctx.state.params.seepage_mm_d) },
   { id: 'light', label: 'Leaf area and light per cell', spec: '6 Light', run: lightPhase },
-  { id: 'fields', label: 'Biotic fields (pollinator activity)', spec: '7 Signals and biotic fields', run: (ctx) => updatePollinators(ctx.state.world, ctx.state.weather) },
-  { id: 'physiology', label: 'Acquisition, host transfer, growth', spec: '9 Acquisition; 10 Allocation and growth', run: physiologyPhase },
+  { id: 'fields', label: 'Biotic fields (pollinator activity) and soil-nutrient resupply', spec: '7 Signals and biotic fields', run: (ctx) => { updatePollinators(ctx.state.world, ctx.state.weather); updateNutrients(ctx.state.world, ctx.state.params.nutrientResupply_d); } },
+  { id: 'physiology', label: 'Regulatory network, acquisition, allocation, growth', spec: '8 Development signals; 9 Acquisition; 10 Allocation and growth', run: physiologyPhase },
   { id: 'development', label: 'Stage transitions', spec: '11 Stage transitions', run: (ctx) => forEachAlive(ctx, (i) => ctx.templates[i.templateId].develop(ctx, i)) },
   { id: 'mortality', label: 'Mortality', spec: '12 Mortality', run: (ctx) => { mortalityPhase(ctx); killOrphans(ctx); } },
   { id: 'gameteTransfer', label: 'Male gamete transfer (water-film sperm; pollination)', spec: '13 Male gamete transfer', run: (ctx) => {

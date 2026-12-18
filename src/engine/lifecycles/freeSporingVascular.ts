@@ -17,7 +17,7 @@
 import type { Ctx } from '../core/context';
 import type { Clade, Individual, TemplateId } from '../core/types';
 import type { LifeCycleTemplate, StageDef, StagePhysiology } from './types';
-import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, cellsOfMembers, founderGenome } from './common';
+import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, cellsOfMembers, founderGenome , maturity, clonalRate } from './common';
 import { createIndividual, daysInStage, kill, setStage, freeSlots, ageDays } from '../organisms/individual';
 import { mitoticCopy } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -133,7 +133,7 @@ export function homosporous(o: HomoOptions): LifeCycleTemplate {
     develop(ctx, ind) {
       const tp = ctx.tp(o.id);
       if (ind.stage === G) {
-        if (!ind.reproduction.gametangiaMature && ind.activeDays >= tp.gametophyteMaturation_activeDays) {
+        if (!ind.reproduction.gametangiaMature && ind.activeDays >= tp.gametophyteMaturation_activeDays * maturity(ind)) {
           const established = o.antheridiogen && cellsOfMembers(ctx, ind.cell).some((m) => m.id !== ind.id && m.stage === G && m.reproduction.gametangiaMature && m.reproduction.sex === 'bisexual');
           ind.reproduction.sex = established ? 'male' : 'bisexual';
           ind.reproduction.gametangiaMature = true;
@@ -142,7 +142,7 @@ export function homosporous(o: HomoOptions): LifeCycleTemplate {
       } else if (ind.stage === 'youngSporophyte') {
         independence(ctx, ind, tp.youngSporophyteIndependence_d, o.gametophyteDiesAfterSporophyte, 'gametophyteDiesAfterSporophyte');
       } else if (ind.stage === 'juvenileSporophyte') {
-        if (ageDays(ctx, ind) >= tp.maturityMinAge_d && ind.size.biomass_gC >= tp.maturityMinBiomass_gC) setStage(ctx, ind, 'sporophyte', 'grow');
+        if (ageDays(ctx, ind) >= tp.maturityMinAge_d * maturity(ind) && ind.size.biomass_gC >= tp.maturityMinBiomass_gC * maturity(ind)) setStage(ctx, ind, 'sporophyte', 'grow');
       }
     },
 
@@ -156,7 +156,7 @@ export function homosporous(o: HomoOptions): LifeCycleTemplate {
         ind.resources.carbon_gC -= tp.releaseMinCarbon_gC * 0.6;
         ind.reproduction.lastReleaseTick = ctx.state.tick;
       }
-      rhizome(ctx, ind, tp.rhizomeRate_d, tp.rhizomeMinBiomass_gC, tp.rhizomeCost_gC);
+      rhizome(ctx, ind, clonalRate(ind, tp.rhizomeRate_d), tp.rhizomeMinBiomass_gC, tp.rhizomeCost_gC);
     },
 
     establish(ctx, cohort) {
@@ -255,13 +255,13 @@ export function heterosporous(o: HeteroOptions): LifeCycleTemplate {
     develop(ctx, ind) {
       const tp = ctx.tp(o.id);
       if (ind.stage === 'microgametophyte') {
-        if (!ind.reproduction.gametangiaMature && ind.activeDays >= tp.microGametophyteMaturation_d) { ind.reproduction.gametangiaMature = true; count(ctx.state, `gametangia:${o.id}:male`); }
+        if (!ind.reproduction.gametangiaMature && ind.activeDays >= tp.microGametophyteMaturation_d * maturity(ind)) { ind.reproduction.gametangiaMature = true; count(ctx.state, `gametangia:${o.id}:male`); }
       } else if (ind.stage === 'megagametophyte') {
-        if (!ind.reproduction.gametangiaMature && ind.activeDays >= tp.megaGametophyteMaturation_d) { ind.reproduction.gametangiaMature = true; count(ctx.state, `gametangia:${o.id}:female`); }
+        if (!ind.reproduction.gametangiaMature && ind.activeDays >= tp.megaGametophyteMaturation_d * maturity(ind)) { ind.reproduction.gametangiaMature = true; count(ctx.state, `gametangia:${o.id}:female`); }
       } else if (ind.stage === 'youngSporophyte') {
         independence(ctx, ind, tp.youngSporophyteIndependence_d, true, 'spentAfterSporophyteIndependence');
       } else if (ind.stage === 'juvenileSporophyte') {
-        if (ageDays(ctx, ind) >= tp.maturityMinAge_d && ind.size.biomass_gC >= tp.maturityMinBiomass_gC) setStage(ctx, ind, 'sporophyte', 'grow');
+        if (ageDays(ctx, ind) >= tp.maturityMinAge_d * maturity(ind) && ind.size.biomass_gC >= tp.maturityMinBiomass_gC * maturity(ind)) setStage(ctx, ind, 'sporophyte', 'grow');
       }
     },
 
@@ -277,7 +277,7 @@ export function heterosporous(o: HeteroOptions): LifeCycleTemplate {
         ind.resources.carbon_gC -= 0.1;
         ind.reproduction.lastReleaseTick = ctx.state.tick;
       }
-      rhizome(ctx, ind, tp.rhizomeRate_d, tp.rhizomeMinBiomass_gC, tp.rhizomeCost_gC);
+      rhizome(ctx, ind, clonalRate(ind, tp.rhizomeRate_d), tp.rhizomeMinBiomass_gC, tp.rhizomeCost_gC);
     },
 
     establish(ctx, cohort) {

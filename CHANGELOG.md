@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.0 — stage 3: genetics, development and resource economy (2026-12-18)
+
+* Genome: 6 linked chromosomes (580 cM), 85 loci per set — 27 pleiotropic QTLs with dominance
+  coefficients and phase-specific expression, 8 neutral markers, sex region, S-locus and 48
+  regulatory loci. Meiosis with random bivalent pairing and Poisson crossovers (Haldane map);
+  mitotic gametes in haploid gametophytes; mutation by locus kind (QTL Gaussian, regulatory with
+  10% loss of function, markers stepwise).
+* Expression: haploid tissues express one allele; two or more sets use dominance h; three epistatic
+  QTL pairs. 24 heritable traits in 5 domains, each tagged with the clades where it acts.
+* Gene-regulatory network: 9 environmental and internal signals, 5 regulators, 9 developmental
+  modules (germination, dormancy, maturation, reproduction, senescence, clonal, root and leaf
+  allocation, storage). Each individual keeps inherited (`dev.ref`) and realized (`dev.out`) values.
+  Templates use the modules for maturation, reproduction, chilling, germination, clonality and
+  maximum age.
+* Resource economy: soil fertility, available nutrients and mineral stress layers; root uptake for
+  vascular sporophytes, rhizoid and surface uptake for gametophytes; allocation to roots/rhizoids,
+  photosynthetic tissue and stem; storage; reproductive unit costs; defense costs; tissue turnover.
+  New parameter `nutrientResupply_d`.
+* Population genetics at each census: He, Ho, F_IS, F_ST, Nm, allelic richness, Ne (harmonic and
+  variance), selfing share.
+* UI: Genetics tab; inspector shows resources, allocation, traits by domain and the regulatory
+  network; nutrient and mineral-stress map layers.
+* Tests: 94 (22 new in `tests/genome.test.ts`). Saves from 0.2.0 are not compatible (their genomes have
+  the old 11-locus layout and no developmental state); start a new world instead.
+
 ## 0.2.0 — stage 2: lineage-specific life cycles (2026-12-18)
 
 * Life-cycle framework generalized: templates declare their own stage sequences (no shared sequence

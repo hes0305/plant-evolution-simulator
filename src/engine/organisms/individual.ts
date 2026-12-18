@@ -6,6 +6,7 @@ import type { Ctx } from '../core/context';
 import type { Genome, Individual, OriginEvent, TemplateId } from '../core/types';
 import { count } from '../core/events';
 import { expressTraits, ploidyOf } from '../genetics/genome';
+import { initialDev, defaultComposition, hasRoots, DEFAULT_LEAF, DEFAULT_RHIZOID } from '../ecology/development';
 import type { StageDef, TransitionAction } from '../lifecycles/types';
 
 const HISTORY_LIMIT = 24;
@@ -85,8 +86,9 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
     hostId: n.hostId ?? null,
     genome: n.genome,
     traits: expressTraits(n.genome, sd.phase),
-    resources: { carbon_gC: n.carbon_gC },
-    size: { biomass_gC: n.biomass_gC, height_m: 0, leafArea_m2: 0 },
+    dev: initialDev({ genome: n.genome, phase: sd.phase }),
+    resources: { carbon_gC: n.carbon_gC, storage_gC: 0, nutrientStatus: 1 },
+    size: { biomass_gC: n.biomass_gC, height_m: 0, leafArea_m2: 0, rootFraction: 0, leafFraction: 0 },
     health: { stress: 0, dormant: false, dryDays: 0 },
     reproduction: {
       sex: n.sex ?? 'none',
@@ -104,6 +106,7 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
     dispersing: null,
     history: [{ tick: state.tick, event: `origin: ${n.originEvent} -> ${sd.label}` }],
   };
+  Object.assign(ind.size, defaultComposition(ind, sd));
   updateSize(ctx, ind);
   if (ind.hostId !== null) {
     const host = ctx.byId.get(ind.hostId) ?? ctx.births.find((b) => b.id === ind.hostId);
@@ -121,16 +124,28 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
 }
 
 function round3(x: number): number {
-  return Math.round(x * 1000) / 1000;
+  return (Math.round(x * 1000) / 1000 || 0);
 }
 
-/** Height and photosynthetic area from biomass, by stage allometry [A]. */
+/**
+ * Height and photosynthetic area from biomass, by stage allometry [A], modified by the biomass
+ * composition (leaf and stem fractions relative to the default) and by the morphology traits
+ * photosyntheticSurface (area per gram) and branching.
+ */
 export function updateSize(ctx: Ctx, ind: Individual): void {
-  const p = stageDef(ctx, ind).physiology;
+  const sd = stageDef(ctx, ind);
+  const p = sd.physiology;
   const b = Math.max(0, ind.size.biomass_gC);
   const scale = p.maxBiomass_gC > 0 ? p.maxBiomass_gC / 3 : 1;
-  ind.size.height_m = Math.round(p.hMax_m * (1 - Math.exp(-b / scale)) * 1e4) / 1e4;
-  ind.size.leafArea_m2 = Math.round(b * p.sla_m2_gC * 1e6) / 1e6;
+  const leafDefault = hasRoots(ind, sd) ? DEFAULT_LEAF : (1 - DEFAULT_RHIZOID) / 2;
+  const stemDefault = hasRoots(ind, sd) ? DEFAULT_LEAF : (1 - DEFAULT_RHIZOID) / 2;
+  const stem = Math.max(0, 1 - ind.size.rootFraction - ind.size.leafFraction);
+  const heightF = Math.sqrt(Math.min(1.6, Math.max(0.4, stem / stemDefault)));
+  const leafF = Math.min(2, Math.max(0.3, ind.size.leafFraction / leafDefault));
+  const t = ind.traits;
+  const slaF = Math.exp(0.12 * (t.photosyntheticSurface ?? 0) + 0.05 * (t.branching ?? 0));
+  ind.size.height_m = (Math.round(p.hMax_m * heightF * (1 - Math.exp(-b / scale)) * 1e4) / 1e4 || 0);
+  ind.size.leafArea_m2 = (Math.round(b * p.sla_m2_gC * leafF * slaF * 1e6) / 1e6 || 0);
 }
 
 /**
@@ -155,6 +170,8 @@ export function setStage(ctx: Ctx, ind: Individual, to: string, action: Transiti
   ind.activeDays = 0;
   pushHistory(ind, ctx.state.tick, `${action}: ${from.label} -> ${sd.label}`);
   count(ctx.state, `stage:${ind.templateId}:${to}`);
+  // A change of lifestyle (seed -> seedling, attached -> free-living) starts a new body plan.
+  if (from.lifestyle !== sd.lifestyle) Object.assign(ind.size, defaultComposition(ind, sd));
   updateSize(ctx, ind);
 }
 

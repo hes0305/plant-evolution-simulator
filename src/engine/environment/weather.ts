@@ -26,7 +26,7 @@ export function initialWeather(latitude_deg: number): Weather {
 export function drawWeather(prev: Weather, c: ClimateParams, latitude_deg: number, dayOfYear: number, rng: Rng): Weather {
   const pWet = prev.wet ? c.wetAfterWet : c.wetAfterDry;
   const wet = rng.chance(pWet);
-  const precip = wet ? Math.round(rng.gamma(c.rainShape, c.rainScale_mm) * c.precipScale * 10) / 10 : 0;
+  const precip = wet ? (Math.round(rng.gamma(c.rainShape, c.rainScale_mm) * c.precipScale * 10) / 10 || 0) : 0;
   const anomaly = c.tempAnomalyAR * prev.anomaly_C + Math.sqrt(1 - c.tempAnomalyAR ** 2) * rng.normal(0, c.tempAnomalySD_C);
   const tmean = normalTemp_C(c, dayOfYear) + anomaly - (wet ? 1.5 : 0);
   const range = wet ? rng.range(4, 7) : rng.range(8, 13);
@@ -40,7 +40,7 @@ export function drawWeather(prev: Weather, c: ClimateParams, latitude_deg: numbe
   const par = parClear * (wet ? 0.45 : rng.range(0.8, 1));
   const windDir = (prev.windDir_rad + rng.normal(0, 0.6) + 2 * Math.PI) % (2 * Math.PI);
   const windSpeed = Math.max(0.2, Math.min(12, prev.windSpeed_ms * 0.6 + rng.exponential(1.4)));
-  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const r2 = (x: number) => (Math.round(x * 100) / 100 || 0);
   return {
     wet,
     precip_mm: precip,

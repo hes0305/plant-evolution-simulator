@@ -28,10 +28,10 @@ Stage 1 (foundation). Follows section 7 and 8 of the design spec, with the diffe
 | `environment/` | `world.ts` (grid, cell and patch ids, gradients, Voronoi patches), `weather.ts` (daily weather), `hydrology.ts` (soil water bucket, water film, pollinator field) |
 | `organisms/` | `individual.ts`: creation with ploidy and transition checks, `setStage`, `kill`, size allometry, slot accounting |
 | `lifecycles/` | `types.ts` (template interface), `bryophytes.ts` (factory: moss, liverwort, hornwort), `freeSporingVascular.ts` (homosporous and heterosporous factories: clubmoss, spikemoss, fern, water fern), `seedPlant.ts` (perennial seed-plant factory), `gymnosperms.ts` (conifer, cycad, Ginkgo, Ephedra), `angiosperms.ts` (annual herb, perennial herb, wind shrub), `common.ts`, `registry.ts` (14 templates grouped by clade) |
-| `genetics/` | `genome.ts`: loci with phase-specific expression, meiosis (any even ploidy), syngamy, mitotic copy, S-alleles and XY helpers |
-| `ecology/` | `physiology.ts` (light, carbon, hydration, growth), `mortality.ts`, `census.ts` |
+| `genetics/` | `architecture.ts` (chromosomes, 24 traits, QTLs with pleiotropy and dominance, markers, epistasis, locus map), `grn.ts` (signals, regulators, developmental modules, bounded network update), `genome.ts` (meiosis with Haldane crossovers on linked chromosomes, syngamy, mitotic copy, mutation by locus kind, phase- and ploidy-aware expression with a per-genome cache, S-alleles and XY helpers) |
+| `ecology/` | `physiology.ts` (light, water, nutrients, carbon economy, storage, allocation, GRN stepping), `development.ts` (signals for the GRN, module accessors, root/rhizoid and leaf allocation), `mortality.ts`, `census.ts` (also computes population genetics) |
 | `reproduction/` | `waterFilmFertilization.ts` (surface film or wet soil), `seedPlants.ts` (ovules, wind and animal pollination, gametophytic SI, single, gnetalean and double fertilization, seed maturation), `propagules.ts`, `dispersal.ts`, `recruitment.ts` |
-| `speciation/` | `lineages.ts`: lineage records, zygote and generation-interval accounting, extinction detection |
+| `speciation/` | `lineages.ts`: lineage records, zygote and generation-interval accounting, extinction detection; `popgen.ts`: He, Ho, F_IS, F_ST, Nm, allelic richness, Ne and selfing share per lineage, and trait summaries with correlations |
 
 The type and runtime checks keep life cycles honest: `createIndividual` refuses a genome whose
 ploidy does not match the stage (gametophytes P/2, sporophytes P) and refuses any origin the template
@@ -87,10 +87,23 @@ behaviour lives in four factories so that a new lineage is mostly parameters and
 lineage property (`LineageRecord.sporophytePloidy`), so the same template can found a diploid or a
 tetraploid lineage; `createIndividual` checks every new individual against it.
 
+## Genetics and development (stage 3)
+
+Genomes are `{ sets: number[][] }`: one array of 85 allele values per chromosome set, in the locus
+order of `LOCI`. Map positions live in the shared locus table, not in the genome, so saves stay
+small. `express(genome, phase)` returns the trait vector, the regulatory parameters and the module
+baselines; it is cached on the genome object under a non-enumerable symbol (never saved) because
+the genome is immutable after creation and many propagules share one parental genome by reference.
+Each individual carries `dev = { act, out, ref }`: `ref` is computed once at birth, `act` and `out`
+are updated by the physiology phase every 2 days (5 for seeds) with a stagger by id, so the cost is
+spread evenly over ticks. Templates read developmental decisions through `mod(ind, name)`; no
+template reads raw genes. Performance: about 53 ms per tick at 12,000 individuals in Node (stage 2
+was about 40 ms).
+
 ## Differences from the design spec in this stage
 
 * The engine runs on the main thread inside a frame budget, not in a Web Worker. At the default
-  world size a tick takes 3 to 35 ms (stage 2, 14 lineages, up to 12,000 individuals), so the page stays responsive; moving the engine to a worker is
+  world size a tick takes about 8 to 55 ms (stage 3, 14 lineages, up to 12,000 individuals), so the page stays responsive; moving the engine to a worker is
   listed as the next performance increment.
 * World layers are plain number arrays rather than `Float32Array`, which keeps saves simple JSON.
   Typed arrays come with the worker move.

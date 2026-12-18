@@ -1,4 +1,4 @@
-# Data dictionary (schema version 1, simulator 0.2.0)
+# Data dictionary (schema version 1, simulator 0.3.0)
 
 All state is plain JSON. Types are in `src/engine/core/types.ts`.
 
@@ -22,7 +22,7 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 | `lineages` | LineageRecord[] | One per founding lineage in this stage. |
 | `events` | LifeEvent[] | Rolling log (last 400). |
 | `counters` | map key → number | Cumulative counts, e.g. `syngamy:fern`, `death:moss:hostDied`, `released:conifer:pollen`. |
-| `census` | CensusRecord[] | Every 30 ticks: counts by template and stage, propagule units by kind. |
+| `census` | CensusRecord[] | Every 30 ticks: counts by template and stage, propagule units by kind, and `genetics` (PopGenRecord by lineage id, below). |
 | `commandQueue` / `commandLog` | Command[] | User commands waiting / applied (with the tick applied). |
 
 ## World
@@ -44,6 +44,9 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 | `layers.filmHours` | h | Film duration today. |
 | `layers.leafArea_m2` | m² | Leaf area of living plants in the cell. |
 | `layers.pollinators` | 0–1 | Pollinator activity. |
+| `layers.fertility` | 0–1, relative | Long-term nutrient supply capacity (static; patch-based). |
+| `layers.soilNutrients` | 0–1, relative | Available mineral nutrients today; depleted by growth (0.0015 per gC m⁻²), resupplied toward fertility at `nutrientResupply_d`. |
+| `layers.mineralStress` | 0–1 | Salinity or toxic-mineral stress (static); cuts carbon gain unless tolerant. |
 
 ### Mycorrhiza layer
 
@@ -78,8 +81,14 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 | `cell`, `pos` | index, m | Cell, and position inside the cell. |
 | `hostId` | — | Gametophyte this sporophyte is attached to, or null. |
 | `genome.sets` | allele values | One vector per chromosome set (loci in `LOCI`). |
-| `traits` | trait units | Expressed values (additive mean). |
+| `traits` | standardized trait units (0 = template default) | 24 expressed trait values for the individual's phase and ploidy (dominance, pleiotropy, epistasis applied). Names and effects: `TRAITS` in `genetics/architecture.ts`. |
+| `dev.act` | −1..1 | Activations of the 5 regulators (PHOTO, STRESS, SUGAR, AGE, SHADE). |
+| `dev.out` | 0..1 | Realized developmental module values today (germination, dormancy, maturation, reproduction, senescence, clonal, rootAllocation, leafAllocation, storage). 0.5 = template default. |
+| `dev.ref` | 0..1 | Genotypic module values in the neutral reference environment (inherited component). |
 | `resources.carbon_gC` | gC | Labile carbon (reserves for seeds and endosporic gametophytes). |
+| `resources.storage_gC` | gC | Storage reserves (≤ half the biomass). |
+| `resources.nutrientStatus` | 0–1 | Yesterday's nutrient-supply factor (1 for dependants). |
+| `size.rootFraction`, `size.leafFraction` | fraction of biomass | Roots (free-living vascular sporophytes) or rhizoids/absorptive tissue (others); photosynthetic tissue. Stem/support = 1 − both. |
 | `size.biomass_gC`, `size.height_m`, `size.leafArea_m2` | gC, m, m² | Structural biomass, height, photosynthetic area. |
 | `health.stress` | 0–1 | Raises mortality hazard. |
 | `health.dormant`, `health.dryDays` | bool, d | Inactive (desiccated or seed); consecutive dry days. |
@@ -120,11 +129,26 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 | `soilWaterFertilization` | 0.6 | Soil-moisture fraction needed for sperm of subterranean gametophytes (clubmoss). |
 | `censusInterval` | 30 | Ticks between censuses. |
 | `mutationRatePerLocus` | 0.001 | Per locus per meiosis. |
-| `mutationEffectSD` | 0.05 | Trait units. |
+| `mutationEffectSD` | 0.05 | Allele units (QTL); regulatory loci use 2×. |
+| `nutrientResupply_d` | 0.01 | Fraction of the gap to fertility restored per day (d⁻¹). |
 | `maxIndividuals` | 12000 | Performance cap on establishment. |
 | `maxSporophytesPerCell` / `maxGametophytesPerCell` / `maxSeedsPerCell` | 4 / 6 / 6 | Per-cell slots. |
 | `maxCohortsPerCellPerKind` | 2 | Propagule cohorts kept per cell for each lineage and propagule kind. |
 | `eventLogLength`, `censusLength` | 400, 1200 | Rolling buffers. |
+
+## Genome
+
+`genome.sets`: P/2 or P arrays of 85 numbers in `LOCI` order. Locus kinds: `qtl` (27, continuous,
+−4..4), `marker` (8, integers 0..31, neutral), `sexUV` (0 = U or X, 1 = V or Y), `sLocus` (1..24),
+`reg` (48 regulatory network parameters, −4..4). Each locus has chromosome (1–6), position (cM),
+dominance `h`, and expressing phases.
+
+## PopGenRecord (census `genetics[lineageId]`)
+
+`lineageId`; `n` (individuals sampled: living, non-seed); `geneCopies`; `breeders`; `He`, `Ho`
+(0–1); `Fis`, `Fst` (null when undefined); `Nm` (migrants per generation, island model);
+`allelicRichness` (alleles per marker); `NeHarmonic`, `NeVariance` (individuals); `selfingShare`
+(0–1); `marker1` (allele → frequency for `M1a`).
 
 ## Experiment file
 

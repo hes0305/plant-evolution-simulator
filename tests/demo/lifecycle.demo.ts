@@ -24,5 +24,11 @@ test('ten-year demonstration run', () => {
   const deaths = Object.entries(s.counters).filter(([k]) => k.startsWith('death:')).sort();
   for (const [k, v] of deaths) console.log(`  ${k} = ${v}`);
   for (const l of s.lineages) console.log(`  lineage ${l.name}: zygotes ${l.zygotes}, max generation ${l.maxGenerationIndex}, mean generation time ${meanGenerationTime_d(l)?.toFixed(0) ?? 'n/a'} d, extinct ${l.extinctTick}`);
+  const gen = [...s.census].reverse().find((c) => c.genetics)?.genetics ?? {};
+  console.log('Population genetics at the last census (neutral markers):');
+  for (const l of s.lineages) {
+    const g = gen[l.id];
+    if (g) console.log(`  ${l.name}: N ${g.n}, He ${g.He.toFixed(3)}, Ho ${g.Ho?.toFixed(3) ?? 'n/a'}, Fis ${g.Fis?.toFixed(3) ?? 'n/a'}, Fst ${g.Fst?.toFixed(3) ?? 'n/a'}, alleles/locus ${g.allelicRichness.toFixed(1)}, Ne(harmonic) ${g.NeHarmonic?.toFixed(0) ?? 'n/a'}, selfed ${g.selfingShare === null ? 'n/a' : (g.selfingShare * 100).toFixed(0) + '%'}`);
+  }
   for (const id of TEMPLATE_ORDER) expect(TEMPLATES[id]).toBeDefined();
 });

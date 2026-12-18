@@ -6,13 +6,15 @@ import type { Individual, PatchKind, SimState, TemplateId } from '../engine/core
 import { TEMPLATES } from '../engine/lifecycles/registry';
 import type { Glyph, StageDef } from '../engine/lifecycles/types';
 
-export type MapLayer = 'habitat' | 'moisture' | 'film' | 'light' | 'mycorrhiza' | 'elevation';
+export type MapLayer = 'habitat' | 'moisture' | 'film' | 'light' | 'nutrients' | 'mineral' | 'mycorrhiza' | 'elevation';
 
 export const LAYER_LABELS: Record<MapLayer, string> = {
   habitat: 'Habitat patches and substrate',
   moisture: 'Soil moisture (fraction of capacity)',
   film: 'Surface water film today (0 to 1)',
   light: 'Light at ground level (relative)',
+  nutrients: 'Available soil nutrients (relative, 0 to 1)',
+  mineral: 'Mineral or salinity stress (0 to 1)',
   mycorrhiza: 'Mycorrhizal soil fungus (0 to 1)',
   elevation: 'Elevation (m)',
 };
@@ -64,6 +66,10 @@ export function cellColor(state: SimState, cell: number, layer: MapLayer): strin
       const ground = L.canopyOpenness[cell] * Math.exp(-state.params.canopyExtinctionK * L.leafArea_m2[cell] / (state.world.cellSize_m ** 2));
       return rgb(mix([40, 50, 40], [250, 236, 150], ground));
     }
+    case 'nutrients':
+      return rgb(mix([246, 238, 214], [60, 120, 40], L.soilNutrients[cell]));
+    case 'mineral':
+      return rgb(mix([240, 240, 236], [170, 60, 140], L.mineralStress[cell] / 0.6));
     case 'mycorrhiza':
       return rgb(mix([240, 236, 226], [120, 70, 30], L.mycorrhiza[cell]));
     case 'elevation':

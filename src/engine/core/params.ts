@@ -5,7 +5,7 @@
  */
 import type { TemplateId } from './types';
 
-export const SIM_VERSION = '0.2.0';
+export const SIM_VERSION = '0.3.0';
 export const SCHEMA_VERSION = 1;
 
 export interface FounderSpec {
@@ -71,6 +71,8 @@ export interface SimParams {
   maxGametophytesPerCell: number;
   /** Soil-moisture fraction needed for sperm to swim to subterranean gametophytes. */
   soilWaterFertilization: number;
+  /** Daily relaxation of plant-available soil nutrients toward the cell's fertility. */
+  nutrientResupply_d: number;
   maxSeedsPerCell: number;
   /** Propagule cohorts kept per cell for each template and propagule kind (largest kept). */
   maxCohortsPerCellPerKind: number;
@@ -104,6 +106,7 @@ export function defaultParams(): SimParams {
     filmThreshold: 0.5,
     filmMinHours: 2,
     soilWaterFertilization: 0.6,
+    nutrientResupply_d: 0.01,
     censusInterval: 30,
     mutationRatePerLocus: 1e-3,
     mutationEffectSD: 0.05,

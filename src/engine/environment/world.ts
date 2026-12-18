@@ -63,6 +63,9 @@ export function createWorld(sc: ScenarioSettings, rng: Rng): World {
     leafArea_m2: new Array(n).fill(0),
     pollinators: new Array(n).fill(0),
     mycorrhiza: new Array(n).fill(0),
+    fertility: new Array(n).fill(0),
+    soilNutrients: new Array(n).fill(0),
+    mineralStress: new Array(n).fill(0),
   };
 
   for (let y = 0; y < height; y++) {
@@ -81,16 +84,16 @@ export function createWorld(sc: ScenarioSettings, rng: Rng): World {
       const boulder = kind !== 'rockOutcrop' && kind !== 'wetHollow' && rng.chance(0.04);
       const substrate: SubstrateCode = kind === 'rockOutcrop' || boulder ? SUBSTRATE.rock : SUBSTRATE.soil;
       L.substrate[c] = substrate;
-      L.elevation_m[c] = Math.round((40 * (1 - fy) + rng.range(-1.5, 1.5) + (kind === 'rockOutcrop' ? 3 : 0) - (kind === 'wetHollow' ? 1.5 : 0)) * 100) / 100;
+      L.elevation_m[c] = (Math.round((40 * (1 - fy) + rng.range(-1.5, 1.5) + (kind === 'rockOutcrop' ? 3 : 0) - (kind === 'wetHollow' ? 1.5 : 0)) * 100) / 100 || 0);
       let wet = 0.12 + 0.6 * fy + (kind === 'wetHollow' ? 0.35 : 0) + (kind === 'woodland' ? 0.05 : 0) - (substrate === SUBSTRATE.rock ? 0.1 : 0);
       wet += rng.range(-0.04, 0.04);
-      L.wetness[c] = Math.round(clamp01(wet) * 1000) / 1000;
+      L.wetness[c] = (Math.round(clamp01(wet) * 1000) / 1000 || 0);
       let open = 0.55 + 0.45 * fx;
       if (kind === 'woodland') open *= 0.5;
       if (kind === 'rockOutcrop') open = Math.max(open, 0.9);
-      L.canopyOpenness[c] = Math.round(clamp01(open) * 1000) / 1000;
+      L.canopyOpenness[c] = (Math.round(clamp01(open) * 1000) / 1000 || 0);
       L.whc_mm[c] = substrate === SUBSTRATE.rock ? 6 : Math.round(45 + 70 * L.wetness[c]);
-      L.soilWater_mm[c] = Math.round(L.whc_mm[c] * 0.6 * 10) / 10;
+      L.soilWater_mm[c] = (Math.round(L.whc_mm[c] * 0.6 * 10) / 10 || 0);
     }
   }
 
@@ -99,7 +102,19 @@ export function createWorld(sc: ScenarioSettings, rng: Rng): World {
   const MYC: Record<PatchKind, number> = { woodland: 0.8, meadow: 0.4, wetHollow: 0.3, rockOutcrop: 0.1 };
   for (let c = 0; c < n; c++) {
     const base = L.substrate[c] === SUBSTRATE.rock ? 0.05 : MYC[patches[L.patchId[c]].kind];
-    L.mycorrhiza[c] = Math.round(clamp01(base + rng.range(-0.15, 0.15)) * 1000) / 1000;
+    L.mycorrhiza[c] = (Math.round(clamp01(base + rng.range(-0.15, 0.15)) * 1000) / 1000 || 0);
+  }
+
+  // Soil fertility and mineral stress [A]: fertile woodland and wet hollows, poor thin soil on rock;
+  // wet hollows are mildly saline and rock outcrops metal-rich (both read as mineral stress).
+  const FERT: Record<PatchKind, number> = { woodland: 0.8, meadow: 0.65, wetHollow: 0.85, rockOutcrop: 0.25 };
+  const MIN: Record<PatchKind, number> = { woodland: 0.02, meadow: 0.05, wetHollow: 0.3, rockOutcrop: 0.45 };
+  for (let c = 0; c < n; c++) {
+    const kind = patches[L.patchId[c]].kind;
+    const f = L.substrate[c] === SUBSTRATE.rock ? 0.15 : FERT[kind];
+    L.fertility[c] = (Math.round(clamp01(f + rng.range(-0.1, 0.1)) * 1000) / 1000 || 0);
+    L.soilNutrients[c] = L.fertility[c];
+    L.mineralStress[c] = (Math.round(clamp01(MIN[kind] + rng.range(-0.05, 0.05)) * 1000) / 1000 || 0);
   }
 
   return { width, height, cellSize_m: sc.cellSize_m, latitude_deg: sc.latitude_deg, patches, layers: L };
