@@ -25,7 +25,7 @@ export function mortalityPhase(ctx: Ctx): void {
     let h = ph.baseHazard_d * Math.exp(-0.25 * (t.defense ?? 0)) + ind.health.stress * ind.health.stress * 0.05;
     const old = daysInStage(ctx, ind) > maxAge;
     if (old) h += 0.02;
-    const frozen = !ind.health.dormant && w.tmin_C < frost;
+    const frozen = !ind.health.dormant && w.tmin_C + ctx.state.world.layers.tempOffset_C[ind.cell] < frost;
     if (frozen) h += 0.3;
     if (rng.chance(h)) {
       const cause = frozen ? 'frost'

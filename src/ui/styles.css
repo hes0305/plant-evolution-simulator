@@ -63,3 +63,10 @@ table { border-collapse: collapse; width: 100%; font-size: 13px; }
 .series figcaption { color: var(--muted); }
 .genetics details { margin: 4px 0; }
 .genetics .corr th { white-space: nowrap; }
+.num-input { width: 6em; font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: 4px; text-align: right; }
+.environment .toolbar button { margin: 2px; }
+.tool-options { border-left: 3px solid var(--line); padding-left: 8px; margin: 6px 0; }
+canvas.painting { cursor: crosshair; outline: 2px solid #d6336c; }
+.environment .kv th { white-space: normal; }
+/* On phones the header scrolls away instead of covering a third of the screen. */
+@media (max-width: 700px) { .app header { position: static; } }

@@ -1,4 +1,4 @@
-# Data dictionary (schema version 1, simulator 0.3.0)
+# Data dictionary (schema version 2, simulator 0.4.0)
 
 All state is plain JSON. Types are in `src/engine/core/types.ts`.
 
@@ -6,10 +6,10 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 
 | Field | Type / unit | Meaning |
 | --- | --- | --- |
-| `schemaVersion` | integer | Save schema version (1). |
+| `schemaVersion` | integer | Save schema version (2 from simulator 0.4.0; schema 1 saves are refused). |
 | `simVersion` | string | Simulator version that created the state. |
 | `seed` | string | Random seed. |
-| `scenario` | ScenarioSettings | World size, cell size (m), latitude (°), patch count, founders. |
+| `scenario` | ScenarioSettings | World size, cell size (m), latitude (°), patch count and optional `patchWeights`, `terrain` (TerrainSettings), `geology` (GeologySettings), `barriers` (rectangles), founders. |
 | `params` | SimParams | Global parameters (below). |
 | `templateParams` | map template → map name → number | Lineage parameters, units in names. |
 | `tick` | integer, d | Days elapsed. Tick 0 is the initial state. |
@@ -23,7 +23,8 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 | `events` | LifeEvent[] | Rolling log (last 400). |
 | `counters` | map key → number | Cumulative counts, e.g. `syngamy:fern`, `death:moss:hostDied`, `released:conifer:pollen`. |
 | `census` | CensusRecord[] | Every 30 ticks: counts by template and stage, propagule units by kind, and `genetics` (PopGenRecord by lineage id, below). |
-| `commandQueue` / `commandLog` | Command[] | User commands waiting / applied (with the tick applied). |
+| `commandQueue` / `commandLog` | Command[] | User commands waiting / applied (with the tick applied). See "Commands". |
+| `climateLog` | ClimateYear[] | One record per simulated year (last 500): `year`, `days`, `meanTemp_C`, `precip_mm`, `wetDays`, `frostDays` (min < 0 °C), `hotDays` (max ≥ 30 °C), `droughtDays`, `heatWaveDays`, `minTemp_C`, `maxTemp_C`, `fires`, `burnedCells`. |
 
 ## World
 
@@ -36,7 +37,7 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 | `layers.patchId` | — | Patch of each cell. |
 | `layers.substrate` | code | 0 soil, 1 rock. |
 | `layers.elevation_m` | m | Elevation. |
-| `layers.wetness` | 0–1 | Static topographic wetness. |
+| `layers.wetness` | 0–1 | Landscape wetness from relative elevation, the topographic wetness index, water bodies, habitat and small-scale noise (recomputed after edits). |
 | `layers.canopyOpenness` | 0–1 | Fraction of above-canopy light reaching the plant layer. |
 | `layers.whc_mm` | mm | Water-holding capacity. |
 | `layers.soilWater_mm` | mm | Soil water today. |
@@ -44,9 +45,65 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 | `layers.filmHours` | h | Film duration today. |
 | `layers.leafArea_m2` | m² | Leaf area of living plants in the cell. |
 | `layers.pollinators` | 0–1 | Pollinator activity. |
-| `layers.fertility` | 0–1, relative | Long-term nutrient supply capacity (static; patch-based). |
+| `layers.fertility` | 0–1, relative | Nutrient supply capacity, derived from N, P, K, Ca, Mg, pH, Ca:Mg and depth (recomputed after soil changes). |
 | `layers.soilNutrients` | 0–1, relative | Available mineral nutrients today; depleted by growth (0.0015 per gC m⁻²), resupplied toward fertility at `nutrientResupply_d`. |
-| `layers.mineralStress` | 0–1 | Salinity or toxic-mineral stress (static); cuts carbon gain unless tolerant. |
+| `layers.mineralStress` | 0–1 | Combined salinity, metal and aluminium stress, for display only (plants respond to each factor separately). |
+
+### Stage 4 layers
+
+| Layer | Unit | Meaning |
+| --- | --- | --- |
+| `slope_deg` | ° | Slope from finite differences. |
+| `aspect_deg` | ° clockwise from north | Direction the slope faces; −1 on flat ground. |
+| `flowTo` | cell index | D8 receiver (steepest downhill neighbour); −1 at an outlet or pit. |
+| `flowAccum` | cells | Upslope contributing area, including the cell. |
+| `landform` | code | 0 flat, 1 ridge, 2 upper slope, 3 mid slope, 4 lower slope, 5 valley floor, 6 depression (`LANDFORMS`). |
+| `water` | code | 0 none, 1 stream, 2 pond, 3 marsh (`WATER`). |
+| `barrier` | 0/1 | Blocks establishment, dispersal and fire. |
+| `tempOffset_C` | °C | Microclimate offset from the station temperature (lapse rate, aspect). |
+| `radiation` | ratio | Relative solar radiation (1 = flat), 0.4–1.4. |
+| `canopyBase` | 0–1 | Openness the unsimulated overstory returns to after disturbance. |
+| `sideShade` | m² m⁻² | Mean leaf-area index of tall plants in the 8 neighbouring cells. |
+| `parentMaterial` | code | Index into `PARENT_MATERIALS`: 0 granite, 1 limestone, 2 sandstone, 3 shale, 4 serpentine, 5 alluvium, 6 peat, 7 marine. |
+| `soilDepth_cm` | cm | Soil depth (0.5–250). |
+| `sand_pct`, `clay_pct` | % | Texture; silt = 100 − sand − clay. |
+| `pH` | pH units | Soil pH (3–10). |
+| `organicMatter_pct` | % | Soil organic matter. |
+| `nitrogen`, `phosphorus`, `potassium`, `calcium`, `magnesium` | 0–1, relative | Plant-available nutrient indices relative to a fertile reference soil. |
+| `salinity_dSm` | dS m⁻¹ | Electrical conductivity of the saturation extract. |
+| `metals` | 0–1 | Toxic-metal index (ultramafic Ni, Cr, Co lumped). |
+| `litter_gC_m2` | gC m⁻² | Litter and fine fuel. |
+| `surfaceWater_mm` | mm | Standing water (ponds, flooded ground). |
+| `waterTable_m` | m | Depth to the water table (static, from wetness). |
+| `floodDays` | d | Consecutive days with more than 10 mm standing water. |
+| `percolation_mm`, `runoff_mm` | mm | Accumulated since the last soil step (drive leaching and erosion). |
+| `infiltration_mm_d` | mm d⁻¹ | Infiltration capacity. |
+| `grazing`, `trampling` | 0–1 | Disturbance pressures. |
+| `lastFire`, `lastDisturbance` | tick | Tick of the last fire / disturbance; −1 = never. |
+
+### TerrainSettings (`scenario.terrain`; defaults)
+
+`tilt_m` 4 (drop north to south), `relief_m` 0.8 (fractal relief amplitude), `featureSize_cells`
+10, `valleyDepth_m` 0, `streamThreshold_cells` 0 (no streams), `ponds` 1, `boulderChance` 0.04.
+
+### GeologySettings (`scenario.geology`; defaults)
+
+`materials` {shale 0.5, granite 0.3, limestone 0.2}, `layout` 'patches' (or 'bands', 'uniform'),
+`meanDepth_cm` 70.
+
+## Commands
+
+Every edit is a command with the tick it applies at, kept in `commandLog` for replay.
+
+| `type` | Fields | Effect |
+| --- | --- | --- |
+| `introduce` | `templateId`, `cell`, `count` | Adds founders. |
+| `editCells` | `cells`, `layer` (one of `EDITABLE_LAYERS`), `mode` 'set' or 'add', `value` | Changes a soil, terrain, light or disturbance-pressure layer, clamped to its range; derived layers recomputed. |
+| `setWater` | `cells`, `water` (0–3) | Adds or removes streams, ponds, marsh. |
+| `setBarrier` | `cells`, `value` 0/1 | Builds or removes barriers. |
+| `paintHabitat` | `cells`, `kind` | Paints a habitat patch (corridor); removes barriers. |
+| `disturb` | `cells`, `kind` 'fire', 'flood', 'erode' or 'clear' | User disturbance. |
+| `setParam` | `path`, `value` | `climate.<name>`, `<global name>`, `tp.<templateId>.<name>` or `world.latitude_deg`; clamped by `PARAM_LIMITS`. |
 
 ### Mycorrhiza layer
 
@@ -121,9 +178,18 @@ the wind blows toward), `windSpeed_ms` (m s⁻¹).
 
 | Name | Default | Unit / meaning |
 | --- | --- | --- |
-| `climate.*` | see biological-model.md §4 | Weather generator. `precipScale` multiplies rain; `dewEnabled`. |
+| `climate.*` | see biological-model.md §4.4 | Climate statistics: `meanTemp_C`, `tempAmplitude_C`, `tempLag_d`, `tempAnomalySD_C`, `tempAnomalyAR`, `wetAfterWet`, `wetAfterDry`, `rainShape`, `rainScale_mm`, `precipScale`, `precipSeasonality`, `tempTrend_C_per_decade`, `precipTrend_pct_per_decade`, `droughtsPerYear`, `droughtLength_d`, `heatWavesPerYear`, `heatWaveLength_d`, `heatWaveAnomaly_C`, `lapseRate_C_per_m`, `prevailingWindToward_deg`, `prevailingWindStrength`, `dewEnabled`. |
 | `canopyExtinctionK` | 0.5 | Beer–Lambert coefficient. |
-| `seepage_mm_d` | 4 | Groundwater seepage at wetness 1 (mm d⁻¹). |
+| `seepage_mm_d` | 4 | Groundwater seepage where the water table is at the surface, falling to 0 at 0.9 m depth (mm d⁻¹). |
+| `soilStep_d` | 30 | Days between slow soil-process steps. |
+| `soilTimeAcceleration` | 10 | Soil processes run this many times faster than real time [S]. |
+| `interception_mm_per_LAI` | 0.3 | Rain held per unit leaf-area index (mm). |
+| `drainage_d` | 0.25 | Fraction of water above 75% capacity drained per day (scaled by sand). |
+| `interflowShare` | 0.6 | Share of drainage moving downslope as interflow. |
+| `fireIgnitionsPerYear` | 0.1 | Ignition attempts per year (× dryness). |
+| `fireSpread` | 0.35 | Base spread probability to a neighbour. |
+| `meadowGrazing` | 0 | Grazing pressure given to meadow cells at world construction. |
+| `floodToleranceDays` | 10 | Days of continuous flooding after which flood-intolerant vascular plants (flood factor < 0.5) gain stress (+0.02 per day). |
 | `filmThreshold` | 0.5 | Film index needed for swimming sperm. |
 | `filmMinHours` | 2 | Film duration needed (h). |
 | `soilWaterFertilization` | 0.6 | Soil-moisture fraction needed for sperm of subterranean gametophytes (clubmoss). |
@@ -173,3 +239,17 @@ dominance `h`, and expressing phases.
 | `secondFertilizationProb` | probability | Ephedra | Second sperm fuses with the ventral canal nucleus. |
 | `seedWindBiased` | 0/1 | seed plants | Seed dispersal follows the wind. |
 | `germinationMinMoisture`, `chillDaysRequired`, `germinationLastDay` | fraction, d, day | seed plants | Germination cues. |
+
+## Stage 4 additions to individuals, templates and census
+
+* New heritable traits: `pHOptimum`, `pHBreadth`, `shadeTolerance`, `floodTolerance`,
+  `heatTolerance`, `metalTolerance` (allele units, 0 = template default). `mineralTolerance` now
+  means salinity tolerance. New QTLs: PHO1, PHB1, HEA1, SHD1, FLD1 (sporophyte only), MET1; 91 loci
+  per set.
+* New template parameters (niche centres, editable): `pHOpt` (pH), `pHBreadth` (pH units, SD of the
+  Gaussian), `floodTol` (0–1), `heatMax_C` (°C), `salinityTol_dSm` (dS m⁻¹), `moistPref` (0–1,
+  wetness used for founder placement).
+* `FounderSpec.placement`: 'region' (default) or 'suitable' (niche-weighted rejection sampling).
+* `CensusRecord.niches[lineageId]`: realized niche, `n`, and [mean, SD] of `pH`, `moisture` (soil
+  water fraction), `tempOffset_C`, `light` (canopy openness), `salinity_dSm`, `metals`, plus mean
+  niche `traits`.

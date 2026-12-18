@@ -17,7 +17,7 @@
 import type { Ctx } from '../core/context';
 import type { Clade, Individual, TemplateId } from '../core/types';
 import type { LifeCycleTemplate, StageDef, StagePhysiology } from './types';
-import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, cellsOfMembers, founderGenome , maturity, clonalRate } from './common';
+import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, cellsOfMembers, founderGenome , maturity, clonalRate, cellTemp } from './common';
 import { createIndividual, daysInStage, kill, setStage, freeSlots, ageDays } from '../organisms/individual';
 import { mitoticCopy } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -163,7 +163,7 @@ export function homosporous(o: HomoOptions): LifeCycleTemplate {
       if (cohort.kind !== 'spore') return;
       const tp = ctx.tp(o.id);
       const L = ctx.state.world.layers;
-      if (ctx.state.weather.tmean_C < 6) return;
+      if (cellTemp(ctx, cohort.cell) < 6) return;
       if (o.gametophyte.subterranean) {
         if (L.substrate[cohort.cell] !== 0 || L.mycorrhiza[cohort.cell] < tp.mycorrhizaThreshold || moisture(ctx, cohort.cell) < 0.3) {
           if (L.mycorrhiza[cohort.cell] < tp.mycorrhizaThreshold) count(ctx.state, `germinationBlockedNoFungus:${o.id}`);
@@ -283,7 +283,7 @@ export function heterosporous(o: HeteroOptions): LifeCycleTemplate {
     establish(ctx, cohort) {
       const tp = ctx.tp(o.id);
       const L = ctx.state.world.layers;
-      if (ctx.state.weather.tmean_C < 6) return;
+      if (cellTemp(ctx, cohort.cell) < 6) return;
       if (o.sporocarps) {
         if (!flooded(ctx, cohort.cell)) return;
       } else if (!(L.film[cohort.cell] > 0.15 || moisture(ctx, cohort.cell) > 0.35)) return;

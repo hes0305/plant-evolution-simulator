@@ -288,14 +288,17 @@ describe('angiosperms', () => {
   });
 
   it('a lone self-compatible annual still sets seed by selfing', () => {
-    // Seeds 'a' and 'b' give a founder that survives to flower (a lone seedling can die young).
-    for (const seed of ['a', 'b']) {
+    // A lone seedling can die before flowering or before its seeds mature, so several seeds are
+    // tried: every pollination of a lone plant is a self-pollination, and at least two lone plants set seed.
+    let seeded = 0;
+    for (const seed of ['a', 'b', 'c', 'd', 'e', 'f']) {
       const s = world(seed, [{ templateId: 'annualHerb', count: 1, region: { x0: 8, y0: 4, x1: 27, y1: 12 } }]);
       expect(s.individuals.length).toBe(1);
       runTicks(s, 365);
-      expect(counter(s, 'seeds:annualHerb'), seed).toBeGreaterThan(0);
       expect(counter(s, 'selfPollination:annualHerb'), seed).toBe(counter(s, 'pollination:annualHerb'));
+      if (counter(s, 'seeds:annualHerb') > 0) seeded++;
     }
+    expect(seeded).toBeGreaterThanOrEqual(2);
   });
 
   it('dioecious wind-pollinated shrub: seeds only with both sexes, and offspring sex is about 1:1 (XY)', () => {

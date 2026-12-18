@@ -60,6 +60,11 @@ export function moisture(ctx: Ctx, cell: number): number {
   return soilMoistureFraction(ctx.state.world, cell);
 }
 
+/** Mean temperature today in a cell (station weather plus the cell's microclimate offset), degC. */
+export function cellTemp(ctx: Ctx, cell: number): number {
+  return ctx.state.weather.tmean_C + ctx.state.world.layers.tempOffset_C[cell];
+}
+
 export function isSoil(ctx: Ctx, cell: number): boolean {
   return ctx.state.world.layers.substrate[cell] === SUBSTRATE.soil;
 }

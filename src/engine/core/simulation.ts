@@ -12,12 +12,17 @@ import { STREAM_NAMES, initStream, Rng } from './rng';
 import { calendarView, nextSeasonStartTick, nextYearStartTick, isYearStart, isSeasonStart, formatDate } from './clock';
 import type { Ctx } from './context';
 import { makeRngAccessor } from './context';
-import type { Command, Individual, SimState } from './types';
+import type { Command, CommandInput, Individual, SimState } from './types';
 import { SIM_VERSION, SCHEMA_VERSION, defaultParams, defaultScenario, type ScenarioSettings, type SimParams } from './params';
 import { logEvent, count } from './events';
 import { createWorld, cellIndex } from '../environment/world';
-import { drawWeather, initialWeather } from '../environment/weather';
+import { drawWeather, initialWeather, normalTemp_C } from '../environment/weather';
 import { updateHydrology, updatePollinators, updateNutrients } from '../environment/hydrology';
+import { recordClimate } from '../environment/climate';
+import { soilProcesses } from '../environment/geology';
+import { applyEditCommand } from '../environment/editing';
+import { disturbancePhase } from '../ecology/disturbance';
+import { placementSuitability } from '../ecology/niche';
 import { physiologyPhase, lightPhase } from '../ecology/physiology';
 import { mortalityPhase, killOrphans } from '../ecology/mortality';
 import { waterFilmFertilizationPhase } from '../reproduction/waterFilmFertilization';
@@ -48,11 +53,18 @@ export const PIPELINE: PhaseDef[] = [
   } },
   { id: 'weather', label: 'Draw daily weather', spec: '3 Weather', run: (ctx) => {
     const s = ctx.state;
-    s.weather = drawWeather(s.weather, s.params.climate, s.world.latitude_deg, ctx.cal.dayOfYear, ctx.rng('weather'));
+    s.weather = drawWeather(s.weather, s.params.climate, s.world.latitude_deg, ctx.cal.dayOfYear, ctx.rng('weather'), ctx.rng('climate'), (s.tick - 1) / 365);
+    recordClimate(s);
   } },
-  { id: 'hydrology', label: 'Soil water and surface water film', spec: '5 Hydrology', run: (ctx) => updateHydrology(ctx.state.world, ctx.state.weather, ctx.state.params.seepage_mm_d) },
-  { id: 'light', label: 'Leaf area and light per cell', spec: '6 Light', run: lightPhase },
-  { id: 'fields', label: 'Biotic fields (pollinator activity) and soil-nutrient resupply', spec: '7 Signals and biotic fields', run: (ctx) => { updatePollinators(ctx.state.world, ctx.state.weather); updateNutrients(ctx.state.world, ctx.state.params.nutrientResupply_d); } },
+  { id: 'hydrology', label: 'Water balance: interception, infiltration, runoff routing, groundwater, ponds, flooding; water film', spec: '5 Hydrology', run: (ctx) => updateHydrology(ctx.state.world, ctx.state.weather, ctx.state.params) },
+  { id: 'light', label: 'Leaf area, side shading and light per cell', spec: '6 Light', run: lightPhase },
+  { id: 'fields', label: 'Biotic fields (pollinators), nutrient resupply, slow soil processes', spec: '7 Signals and biotic fields', run: (ctx) => {
+    const s = ctx.state;
+    updatePollinators(s.world, s.weather);
+    updateNutrients(s.world, s.params.nutrientResupply_d);
+    if (s.tick % s.params.soilStep_d === 0) soilProcesses(s.world, s.params, normalTemp_C(s.params.climate, ctx.cal.dayOfYear, (s.tick - 1) / 365));
+  } },
+  { id: 'disturbance', label: 'Disturbance: fire, grazing, trampling; overstory recovery', spec: '4 Disturbance events', run: disturbancePhase },
   { id: 'physiology', label: 'Regulatory network, acquisition, allocation, growth', spec: '8 Development signals; 9 Acquisition; 10 Allocation and growth', run: physiologyPhase },
   { id: 'development', label: 'Stage transitions', spec: '11 Stage transitions', run: (ctx) => forEachAlive(ctx, (i) => ctx.templates[i.templateId].develop(ctx, i)) },
   { id: 'mortality', label: 'Mortality', spec: '12 Mortality', run: (ctx) => { mortalityPhase(ctx); killOrphans(ctx); } },
@@ -141,8 +153,26 @@ export function runUntil(state: SimState, tick: number): void {
 export function advanceSeason(state: SimState): void { runUntil(state, nextSeasonStartTick(state.tick)); }
 export function advanceYear(state: SimState): void { runUntil(state, nextYearStartTick(state.tick)); }
 
-export function queueCommand(state: SimState, cmd: Omit<Command, 'tick'>): void {
-  state.commandQueue.push({ ...cmd, tick: state.tick + 1 });
+export function queueCommand(state: SimState, cmd: CommandInput): void {
+  state.commandQueue.push({ ...cmd, tick: state.tick + 1 } as Command);
+}
+
+/**
+ * Applies queued commands immediately, between ticks (used by the editor so changes show at once
+ * while paused). Equivalent to the commands phase at the start of the next tick: nothing else runs
+ * in between, and the log records the next tick, so a replay that applies the queue at the start
+ * of that tick reaches the same state.
+ */
+export function applyPendingCommands(state: SimState): void {
+  if (!state.commandQueue.length) return;
+  state.tick += 1;
+  try {
+    const ctx = buildCtx(state, makeRngAccessor(state));
+    applyCommands(ctx);
+    finishPhase(ctx);
+  } finally {
+    state.tick -= 1;
+  }
 }
 
 function applyCommands(ctx: Ctx): void {
@@ -150,7 +180,9 @@ function applyCommands(ctx: Ctx): void {
   if (s.commandQueue.length === 0) return;
   const cmds = s.commandQueue.splice(0, s.commandQueue.length);
   for (const cmd of cmds) {
-    if (cmd.type === 'introduce') {
+    if (cmd.type !== 'introduce') {
+      applyEditCommand(ctx, cmd);
+    } else {
       const tpl = ctx.templates[cmd.templateId];
       const lineage = s.lineages.find((l) => l.templateId === cmd.templateId && l.extinctTick === null)
         ?? createLineage(s, cmd.templateId, `${tpl.label} lineage`);
@@ -191,7 +223,7 @@ export function createSimulation(opts: CreateOptions): SimState {
     tick: 0,
     nextId: 1,
     rng,
-    world: createWorld(scenario, worldRng),
+    world: createWorld(scenario, worldRng, params, { terrain: new Rng(rng.terrain), soil: new Rng(rng.soil) }),
     weather: initialWeather(scenario.latitude_deg),
     individuals: [],
     cohorts: [],
@@ -201,6 +233,7 @@ export function createSimulation(opts: CreateOptions): SimState {
     census: [],
     commandQueue: [],
     commandLog: [],
+    climateLog: [],
   };
   // Founders.
   const ctx = buildCtx(state, makeRngAccessor(state));
@@ -212,10 +245,15 @@ export function createSimulation(opts: CreateOptions): SimState {
     const slot = tpl.stages.find((s) => s.id === tpl.founderStage)!.slot;
     const r = f.region ?? { x0: 0, y0: 0, x1: scenario.width - 1, y1: scenario.height - 1 };
     for (let i = 0; i < f.count; i++) {
-      for (let attempt = 0; attempt < 40; attempt++) {
+      const maxAttempts = f.placement === 'suitable' ? 300 : 40;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         const x = r.x0 + fr.int(r.x1 - r.x0 + 1);
         const y = r.y0 + fr.int(r.y1 - r.y0 + 1);
         const cell = cellIndex(state.world, x, y);
+        const Lw = state.world.layers;
+        if (Lw.barrier[cell] === 1 || Lw.water[cell] === 1 || Lw.water[cell] === 2) continue;
+        // 'suitable' placement: accept a cell with probability equal to the template's niche fit.
+        if (f.placement === 'suitable' && attempt < maxAttempts - 1 && !fr.chance(placementSuitability(state, f.templateId, cell))) continue;
         // Vascular founders need soil; bryophytes may start on rock or soil.
         if (tpl.clade !== 'bryophyte' && state.world.layers.substrate[cell] !== 0) continue;
         const used = ctx.counts.get(cell)?.[slot as 'small' | 'large' | 'seed'] ?? 0;

@@ -39,6 +39,36 @@ function Series({ sim, stat, label, max }: { sim: SimState; stat: keyof PopGenRe
   );
 }
 
+/** Realized niche per lineage at the latest census: the environment where living plants are. */
+function NicheTable({ sim }: { sim: SimState }) {
+  const latest = [...sim.census].reverse().find((c) => c.niches);
+  if (!latest) return null;
+  const ms = (v: [number, number], d = 2) => `${v[0].toFixed(d)} ± ${v[1].toFixed(d)}`;
+  return (
+    <>
+      <h3>Realized niches <span className="muted small">(environment at occupied cells, mean ± SD)</span></h3>
+      <div className="scroll-x">
+        <table className="grid small">
+          <thead><tr><th>Lineage</th><th>N</th><th>Soil pH</th><th>Moisture</th><th>Temp. offset</th><th>Openness</th><th>Salinity</th><th>Metals</th><th>pH optimum trait</th><th>Shade tol.</th><th>Flood tol.</th></tr></thead>
+          <tbody>{sim.lineages.map((l) => {
+            const r = latest.niches![l.id];
+            if (!r) return null;
+            return (
+              <tr key={l.id}>
+                <td><span className="swatch" style={{ background: TEMPLATES[l.templateId].color }} />{TEMPLATES[l.templateId].label}</td>
+                <td className="num">{r.n}</td><td className="num">{ms(r.pH)}</td><td className="num">{ms(r.moisture)}</td><td className="num">{ms(r.tempOffset_C)}</td>
+                <td className="num">{ms(r.light)}</td><td className="num">{ms(r.salinity_dSm, 1)}</td><td className="num">{ms(r.metals)}</td>
+                <td className="num">{f(r.traits.pHOptimum)}</td><td className="num">{f(r.traits.shadeTolerance)}</td><td className="num">{f(r.traits.floodTolerance)}</td>
+              </tr>
+            );
+          })}</tbody>
+        </table>
+      </div>
+      <p className="muted small">The fundamental niche is set by tolerance curves (lineage niche parameters plus heritable tolerance traits, Model and Genetics tabs); the realized niche also reflects dispersal, competition and history. A shift of the realized niche together with the trait means is a niche shift; a change of its spread is niche expansion or contraction.</p>
+    </>
+  );
+}
+
 export function GeneticsPanel({ sim }: { sim: SimState }) {
   const [linId, setLinId] = useState<number>(sim.lineages[0]?.id ?? 0);
   const [phaseChoice, setPhase] = useState<Phase | null>(null);
@@ -79,6 +109,7 @@ export function GeneticsPanel({ sim }: { sim: SimState }) {
         </div>
       )}
       <p className="muted small">Neutral marker loci (8, on 6 chromosomes). He: expected heterozygosity over gene copies. Ho and F<sub>IS</sub> use individuals with two or more chromosome sets only; haploid gametophytes are never scored as heterozygous. F<sub>ST</sub> among the four map quadrants; Nm = (1/F<sub>ST</sub> − 1)/4 assumes an island model. Tap a row to choose the lineage below.</p>
+      <NicheTable sim={sim} />
       <Series sim={sim} stat="He" label="Expected heterozygosity He over time" max={1} />
       <Series sim={sim} stat="allelicRichness" label="Marker alleles per locus over time (drift and bottlenecks lower it; mutation restores it)" />
       <Series sim={sim} stat="Fis" label="F_IS over time (inbreeding and selfing raise it)" max={1} />

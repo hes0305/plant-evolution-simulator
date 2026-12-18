@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { type SimState, TEMPLATES, cellLabel, soilMoistureFraction, formatDate, LOCI, TRAITS, NODES, MODULES } from '../../engine';
+import { type SimState, TEMPLATES, cellLabel, soilMoistureFraction, formatDate, LOCI, TRAITS, NODES, MODULES, PARENT_MATERIALS, LANDFORMS, createContext, performanceBreakdown } from '../../engine';
+
+const WATER_LABEL = ['none', 'stream', 'pond', 'marsh'];
 
 export function Inspector({ sim, cell }: { sim: SimState; cell: number | null }) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -9,17 +11,23 @@ export function Inspector({ sim, cell }: { sim: SimState; cell: number | null })
   const here = sim.individuals.filter((i) => i.cell === cell);
   const cohorts = sim.cohorts.filter((c) => c.cell === cell);
   const ind = here.find((i) => i.id === selected) ?? null;
+  const perf = ind ? performanceBreakdown(createContext(sim), ind) : null;
   return (
     <div className="panel inspector">
       <h3>Cell {cellLabel(sim.world, cell)} (index {cell})</h3>
       <table className="kv"><tbody>
         <tr><th>Patch</th><td>#{patch.id} {patch.kind} · substrate {L.substrate[cell] === 0 ? 'soil' : 'rock'}</td></tr>
-        <tr><th>Elevation</th><td>{L.elevation_m[cell].toFixed(1)} m · wetness index {L.wetness[cell].toFixed(2)}</td></tr>
+        <tr><th>Terrain</th><td>{L.elevation_m[cell].toFixed(1)} m · slope {L.slope_deg[cell].toFixed(0)}° · {L.aspect_deg[cell] < 0 ? 'flat' : `facing ${L.aspect_deg[cell].toFixed(0)}°`} · {LANDFORMS[L.landform[cell]]} · wetness index {L.wetness[cell].toFixed(2)}</td></tr>
+        <tr><th>Microclimate</th><td>{L.tempOffset_C[cell] >= 0 ? '+' : ''}{L.tempOffset_C[cell].toFixed(2)} °C vs the weather station · radiation x {L.radiation[cell].toFixed(2)} · today {(sim.weather.tmean_C + L.tempOffset_C[cell]).toFixed(1)} °C</td></tr>
+        <tr><th>Water body</th><td>{WATER_LABEL[L.water[cell]]}{L.barrier[cell] ? ' · BARRIER' : ''} · standing water {L.surfaceWater_mm[cell].toFixed(0)} mm{L.floodDays[cell] ? ` (flooded ${L.floodDays[cell]} d)` : ''} · water table {L.waterTable_m[cell].toFixed(2)} m</td></tr>
+        <tr><th>Geology and soil</th><td>{PARENT_MATERIALS[L.parentMaterial[cell]].label} · depth {L.soilDepth_cm[cell].toFixed(0)} cm · sand {L.sand_pct[cell].toFixed(0)}%, clay {L.clay_pct[cell].toFixed(0)}% · organic matter {L.organicMatter_pct[cell].toFixed(1)}% · pH {L.pH[cell].toFixed(2)}</td></tr>
+        <tr><th>Soil chemistry</th><td>N {L.nitrogen[cell].toFixed(2)} · P {L.phosphorus[cell].toFixed(2)} · K {L.potassium[cell].toFixed(2)} · Ca {L.calcium[cell].toFixed(2)} · Mg {L.magnesium[cell].toFixed(2)} (relative 0 to 1) · salinity {L.salinity_dSm[cell].toFixed(1)} dS/m · metals {L.metals[cell].toFixed(2)}</td></tr>
+        <tr><th>Disturbance</th><td>litter {L.litter_gC_m2[cell].toFixed(0)} gC/m² · grazing {L.grazing[cell].toFixed(1)} · trampling {L.trampling[cell].toFixed(1)} · last fire {L.lastFire[cell] < 0 ? 'never' : `tick ${L.lastFire[cell]}`}</td></tr>
         <tr><th>Soil water</th><td>{L.soilWater_mm[cell].toFixed(1)} of {L.whc_mm[cell]} mm ({(soilMoistureFraction(sim.world, cell) * 100).toFixed(0)}%)</td></tr>
         <tr><th>Water film</th><td>{L.film[cell].toFixed(2)} for {L.filmHours[cell].toFixed(1)} h {L.film[cell] >= sim.params.filmThreshold && L.filmHours[cell] >= sim.params.filmMinHours ? '(sperm can swim today)' : '(too dry for swimming sperm)'}</td></tr>
-        <tr><th>Light</th><td>canopy openness {L.canopyOpenness[cell].toFixed(2)} · plant leaf area {L.leafArea_m2[cell].toFixed(2)} m²</td></tr>
+        <tr><th>Light</th><td>canopy openness {L.canopyOpenness[cell].toFixed(2)} (base {L.canopyBase[cell].toFixed(2)}) · plant leaf area {L.leafArea_m2[cell].toFixed(2)} m² · side shade LAI {L.sideShade[cell].toFixed(2)}</td></tr>
         <tr><th>Pollinators</th><td>activity {L.pollinators[cell].toFixed(2)}</td></tr>
-        <tr><th>Soil nutrients</th><td>{L.soilNutrients[cell].toFixed(3)} now · fertility {L.fertility[cell].toFixed(2)} (relative, 0 to 1) · mineral stress {L.mineralStress[cell].toFixed(2)}</td></tr>
+        <tr><th>Soil nutrients</th><td>{L.soilNutrients[cell].toFixed(3)} available now · fertility {L.fertility[cell].toFixed(2)} (relative, 0 to 1) · combined mineral stress {L.mineralStress[cell].toFixed(2)} · water capacity {L.whc_mm[cell]} mm · infiltration {L.infiltration_mm_d[cell]} mm/d</td></tr>
       </tbody></table>
       <h3>Individuals here ({here.length})</h3>
       <table className="grid small">
@@ -62,6 +70,18 @@ export function Inspector({ sim, cell }: { sim: SimState; cell: number | null })
               return ts.length ? <tr key={d}><th>{d === 'lifeHistory' ? 'life history' : d}</th><td>{ts.map((t) => `${t.name} ${(ind.traits[t.name] ?? 0).toFixed(2)}`).join(' · ')}</td></tr> : null;
             })}
           </tbody></table>
+          {perf && (
+            <>
+              <h4>Performance today: niche factors (each 0 to 1, multiplied)</h4>
+              <table className="grid small"><tbody>
+                {Object.entries(perf).map(([k, v]) => (
+                  <tr key={k}><td>{k === 'overall' ? <strong>overall</strong> : k}</td><td className="num">{v.toFixed(2)}</td>
+                    <td><svg width="100" height="8"><rect width="100" height="8" fill="#eee" /><rect width={100 * v} height="8" fill={v < 0.5 ? '#c55' : v < 0.8 ? '#da4' : '#5a9'} /></svg></td></tr>
+                ))}
+              </tbody></table>
+              <p className="muted small">Carbon gain = maximum rate x the product of these factors. Tolerance curves come from the lineage's niche parameters and this individual's heritable traits (pH optimum and breadth, shade, flood, metal, salinity and heat tolerance).</p>
+            </>
+          )}
           <h4>Development (gene-regulatory network)</h4>
           <p className="muted small">Inherited value: module output in a reference environment (all signals neutral). Realized value: today's output given the cues this individual experiences. The difference is plasticity.</p>
           <table className="grid small">

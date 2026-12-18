@@ -27,6 +27,7 @@ import type { Individual } from '../core/types';
 import { stageDef, updateSize } from '../organisms/individual';
 import { soilMoistureFraction } from '../environment/world';
 import { signalsFor, stepDevelopment, mod, allocation, hasRoots, DEFAULT_ROOT, DEFAULT_RHIZOID } from './development';
+import { edaphicFactors, lightHalfSat } from './niche';
 
 export function tempResponse(t: number, base: number, opt: number, max = 35): number {
   if (t <= base || t >= max) return 0;
@@ -70,12 +71,15 @@ export function physiologyPhase(ctx: Ctx): void {
   const w = state.weather;
   const k = state.params.canopyExtinctionK;
   const cellArea = state.world.cellSize_m ** 2;
-  const q10 = Math.pow(2, (w.tmean_C - 15) / 10);
-  const cold = w.tmean_C < 5;
   const chillReset = ctx.cal.dayOfYear === 182;
+  const floodDays = state.params.floodToleranceDays;
 
   for (const [cell, members] of ctx.byCell) {
     const moist = soilMoistureFraction(state.world, cell);
+    // Microclimate: the station temperature plus the cell's lapse-rate and aspect offset.
+    const tCell = w.tmean_C + L.tempOffset_C[cell];
+    const q10 = Math.pow(2, (tCell - 15) / 10);
+    const cold = tCell < 5;
     // Light: sort by height, accumulate leaf area of taller plants.
     const byHeight: Individual[] = [];
     for (const m of members) {
@@ -91,10 +95,12 @@ export function physiologyPhase(ctx: Ctx): void {
       byHeight.push(m);
     }
     byHeight.sort((a, b) => b.size.height_m - a.size.height_m || a.id - b.id);
-    const parTop = w.par_mol * L.canopyOpenness[cell];
+    // Light at the top of the simulated layer: overstory openness, slope/aspect radiation, and side
+    // shading by tall plants in neighbouring cells.
+    const parTop = w.par_mol * L.canopyOpenness[cell] * L.radiation[cell] * Math.exp(-k * L.sideShade[cell]);
     let laiAbove = 0;
-    const mineral = L.mineralStress[cell];
     let nutrientDraw = 0;
+    let litterIn = 0;
 
     for (const ind of byHeight) {
       const sd = stageDef(ctx, ind);
@@ -134,17 +140,24 @@ export function physiologyPhase(ctx: Ctx): void {
       if (sd.poikilohydric) {
         ind.health.dryDays = dormant ? ind.health.dryDays + 1 : 0;
         if (ind.health.dryDays > ph.desiccationTolerance_d * Math.exp(0.3 * (t.desiccationTolerance ?? 0))) ind.health.stress = Math.min(1, ind.health.stress + 0.02);
-      } else if (sd.lifestyle === 'freeLiving' && waterF < 0.15 && w.tmean_C > ph.tBase_C) {
+      } else if (sd.lifestyle === 'freeLiving' && waterF < 0.15 && tCell > ph.tBase_C) {
         ind.health.stress = Math.min(1, ind.health.stress + 0.01);
       }
 
       const tOpt = ph.tOpt_C + (t.thermalTolerance ?? 0);
-      const tF = tempResponse(w.tmean_C, ph.tBase_C, Math.max(ph.tBase_C + 2, tOpt));
-      const mF = 1 - mineral * 0.6 * Math.exp(-0.5 * (t.mineralTolerance ?? 0));
+      const tF = tempResponse(tCell, ph.tBase_C, Math.max(ph.tBase_C + 2, tOpt));
+      // Edaphic and stress tolerance curves (niche.ts): pH, salinity, metals, flooding, heat.
+      let mF = 1;
+      if (sd.lifestyle === 'freeLiving') {
+        const e = edaphicFactors(state, ind, ctx.tp(ind.templateId), sd.poikilohydric);
+        mF = e.pH * e.salinity * e.metals * e.flood * e.heat;
+        if (e.heat < 1 && !dormant) ind.health.stress = Math.min(1, ind.health.stress + 0.02 * (1 - e.heat));
+        if (!sd.poikilohydric && e.flood < 0.5 && L.floodDays[cell] > floodDays) ind.health.stress = Math.min(1, ind.health.stress + 0.02);
+      }
       const photoF = Math.exp(0.12 * (t.photosynthesis ?? 0));
       let gain = 0;
       if (sd.photosynthetic && !dormant) {
-        const lightF = light / (light + 10);
+        const lightF = light / (light + lightHalfSat(ind));
         gain = ind.size.leafArea_m2 * ph.maxGain_gC_m2_d * photoF * lightF * tF * waterF * nF * mF;
       } else if (sd.mycoheterotrophic && !dormant) {
         // Subterranean gametophyte fed by its mycorrhizal fungus: maxGain is per gram of biomass
@@ -183,7 +196,7 @@ export function physiologyPhase(ctx: Ctx): void {
           if (sd.lifestyle === 'freeLiving') nutrientDraw += dB * NUTRIENT_PER_GC;
         }
       }
-      if (sd.lifestyle === 'freeLiving') ind.size.biomass_gC -= ind.size.biomass_gC * TURNOVER_D;
+      if (sd.lifestyle === 'freeLiving') { const lost = ind.size.biomass_gC * TURNOVER_D; ind.size.biomass_gC -= lost; litterIn += lost; }
       if (ind.resources.carbon_gC < 0 && sd.lifestyle !== 'endosporic' && sd.lifestyle !== 'seed') {
         // A deficit draws on storage first, then consumes tissue. Only a severe deficit (above 0.2%
         // of biomass per day, e.g. deep shade) counts as starvation stress.
@@ -209,16 +222,80 @@ export function physiologyPhase(ctx: Ctx): void {
       ind.health.stress = (Math.round(ind.health.stress * 1e4) / 1e4 || 0);
       updateSize(ctx, ind);
     }
+    if (litterIn > 0) L.litter_gC_m2[cell] = (Math.round((L.litter_gC_m2[cell] + litterIn / cellArea) * 1e4) / 1e4 || 0);
     if (nutrientDraw > 0) L.soilNutrients[cell] = Math.max(0, (Math.round((L.soilNutrients[cell] - nutrientDraw / cellArea) * 1e5) / 1e5 || 0));
   }
 }
 
 /** Light phase: total leaf area per cell (m2), used by the renderer and by stage guards. */
 export function lightPhase(ctx: Ctx): void {
-  const L = ctx.state.world.layers;
+  const world = ctx.state.world;
+  const L = world.layers;
+  const n = L.leafArea_m2.length;
+  const cellArea = world.cellSize_m ** 2;
+  const tall = new Float64Array(n);
   L.leafArea_m2.fill(0);
   for (const ind of ctx.state.individuals) {
-    if (ind.alive) L.leafArea_m2[ind.cell] += ind.size.leafArea_m2;
+    if (!ind.alive) continue;
+    L.leafArea_m2[ind.cell] += ind.size.leafArea_m2;
+    // Plants taller than 1 m (and taller than half a cell) cast shade into neighbouring cells.
+    if (ind.size.height_m > Math.max(1, 0.5 * world.cellSize_m)) tall[ind.cell] += ind.size.leafArea_m2 / cellArea;
   }
-  for (let c = 0; c < L.leafArea_m2.length; c++) L.leafArea_m2[c] = (Math.round(L.leafArea_m2[c] * 1e5) / 1e5 || 0);
+  for (let c = 0; c < n; c++) L.leafArea_m2[c] = (Math.round(L.leafArea_m2[c] * 1e5) / 1e5 || 0);
+  // Side shade [A]: half the mean tall-plant leaf-area index of the 8 neighbours.
+  const W = world.width, H = world.height;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let sum = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue;
+        const nx = x + dx, ny = y + dy;
+        if (nx >= 0 && ny >= 0 && nx < W && ny < H) sum += tall[ny * W + nx];
+      }
+      L.sideShade[y * W + x] = (Math.round((0.5 * sum / 8) * 1e4) / 1e4 || 0);
+    }
+  }
 }
+
+/**
+ * Today's performance breakdown for one individual (for the inspector): the multiplicative factors
+ * of carbon gain, each 0..1, recomputed from the current state with the same formulas as the
+ * physiology phase. Light uses the leaf area of taller plants in the same cell.
+ */
+export function performanceBreakdown(ctx: Ctx, ind: Individual): (EnvFactorsAll & { overall: number }) | null {
+  const state = ctx.state;
+  const sd = stageDef(ctx, ind);
+  if (sd.lifestyle !== 'freeLiving') return null;
+  const L = state.world.layers;
+  const w = state.weather;
+  const k = state.params.canopyExtinctionK;
+  const cellArea = state.world.cellSize_m ** 2;
+  const cell = ind.cell;
+  let laiAbove = 0;
+  for (const m of ctx.byCell.get(cell) ?? []) {
+    if (!m.alive || m.id === ind.id || m.size.height_m <= ind.size.height_m) continue;
+    if (stageDef(ctx, m).lifestyle === 'freeLiving') laiAbove += m.size.leafArea_m2 / cellArea;
+  }
+  const parTop = w.par_mol * L.canopyOpenness[cell] * L.radiation[cell] * Math.exp(-k * L.sideShade[cell]);
+  const I = parTop * Math.exp(-k * laiAbove);
+  const light = sd.photosynthetic ? I / (I + lightHalfSat(ind)) : 1;
+  const ph = sd.physiology;
+  const tOpt = ph.tOpt_C + (ind.traits.thermalTolerance ?? 0);
+  const temperature = tempResponse(w.tmean_C + L.tempOffset_C[cell], ph.tBase_C, Math.max(ph.tBase_C + 2, tOpt));
+  const moist = soilMoistureFraction(state.world, cell);
+  let water = 1;
+  if (sd.poikilohydric) water = isHydrated(ctx, ind) ? 1 : 0;
+  else {
+    const rootShift = hasRoots(ind, sd) ? 0.08 * (ind.size.rootFraction / DEFAULT_ROOT - 1) : 0;
+    const wilt = Math.max(0.02, ph.wilt - 0.05 * (ind.traits.waterUse ?? 0) - rootShift);
+    water = Math.max(0, Math.min(1, (moist - wilt) / Math.max(0.05, 0.5 - wilt)));
+  }
+  const nutrients = nutrientFactor(ctx, ind, hasRoots(ind, sd));
+  const e = edaphicFactors(state, ind, ctx.tp(ind.templateId), sd.poikilohydric);
+  const all = { light, temperature, water, nutrients, ...e };
+  const overall = Object.values(all).reduce((a, b) => a * b, 1);
+  const r3 = (x: number) => Math.round(x * 1000) / 1000 || 0;
+  return Object.fromEntries(Object.entries({ ...all, overall }).map(([key, v]) => [key, r3(v)])) as unknown as EnvFactorsAll & { overall: number };
+}
+
+type EnvFactorsAll = import('./niche').EnvFactors;

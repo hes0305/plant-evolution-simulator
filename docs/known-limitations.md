@@ -1,10 +1,40 @@
-# Known limitations (stage 3, simulator 0.3.0)
+# Known limitations (stage 4, simulator 0.4.0)
 
 ## Biology
 
+### Environment (stage 4)
+
+* **One weather station.** The whole map shares one daily weather draw; cells differ only through
+  static microclimate offsets (lapse rate, slope and aspect) and their own water balance. No
+  cold-air pooling, no canopy buffering of temperature, no snow or frozen soil.
+* **Cell size is an abstraction.** Processes run at cell resolution whatever `cellSize_m` is. In the
+  montane preset (20 m cells) one cell holds the same maximum number of plants as a 1 m cell, so
+  densities per square metre are not realistic there; elevation and lapse rate are.
+* **Hydrology** has one soil layer, a fixed water table derived from wetness (it does not rise and
+  fall with rainfall), D8 single-direction flow (no flow splitting) and no stream channel geometry.
+  Plant water uptake does not draw down the bucket separately from evapotranspiration.
+* **Soils.** Nutrients are relative availabilities (0 to 1), not kg ha⁻¹; cation exchange,
+  nitrogen fixation, phosphorus occlusion and micronutrients are not modeled. "Metals" lumps Ni, Cr,
+  Co and similar ions. Soil processes run 10 times faster than real time by default
+  (`soilTimeAcceleration`) [S], so over long runs soils change too quickly relative to plant
+  generation intervals. Set it to 1 for real-time soils.
+* **Fire** is a cellular spread with no fire intensity, season-specific fuel moisture or
+  serotiny; post-fire germination cues (smoke, heat) are not modeled yet, so recovery after fire
+  comes only from survivors, seed banks and dispersal.
+* **Grazing and trampling** are per-cell pressures, not herbivore agents; no herbivore
+  preference beyond palatability, and no grazing-induced compensatory growth.
+* **Niche curves** are simple shapes (Gaussian pH, hyperbolic salinity, linear heat and flood
+  penalties) chosen for clarity, not fitted to data. Trade-off costs are fixed per QTL.
+* **Preset outcomes.** Lineage phenology was designed for a temperate climate. In the
+  Mediterranean preset seed plants do poorly in the first years (spring-timed germination meets
+  the summer drought; there is no autumn germination or summer dormancy yet), and in the boreal
+  preset the hornwort and annual herb die out within two years. These are honest results of the
+  current model, and selection on the phenology QTLs may change them in long runs, but they are not
+  validated.
+
 ### Genetics and development (stage 3)
 
-* One genetic map (6 chromosomes, 85 loci) is shared by all lineages; real karyotypes differ
+* One genetic map (6 chromosomes, 91 loci) is shared by all lineages; real karyotypes differ
   enormously (e.g. *Ophioglossum* has hundreds of chromosomes). No chromosomal rearrangements.
 * Crossovers have no interference (Haldane map) and are equal in both sexes; no gene conversion.
 * Polyploids: dominance uses the largest and smallest alleles only (no dosage effects beyond two
@@ -74,17 +104,17 @@
 
 ## Engineering
 
-* The engine runs on the main thread inside a 28 ms frame budget. With 14 lineages a tick costs
-  about 8 to 15 ms early in a run and about 53 ms (in Node; 40 ms in stage 2, the genetics and GRN
-  add about a third) once about 12,000 individuals and 20,000
-  propagule cohorts exist, so later years run at roughly 15 to 20 days per second on a desktop and
-  slower on a phone. Next increment: move the engine into a Web Worker
-  and store individuals and world layers in typed arrays.
+* The engine runs on the main thread inside a 28 ms frame budget. A tick costs about 15 ms early in
+  a run and about 55 ms (Node) once about 9,000 individuals exist; stage 4 environment processes
+  add about 5% (fields, hydrology routing, tolerance curves). Later years run at roughly 15 to 20
+  days per second on a desktop and slower on a phone. **Next increment: move the engine into a Web
+  Worker** (it ships with the app, so it still works offline; a main-thread fallback stays for
+  hosts that block workers), add a small offline cache so the app opens with no connection after
+  the first visit, and store individuals and world layers in typed arrays.
 * Dead individuals are not kept, so pedigrees exist only through living individuals' parent ids and
   lineage statistics. A full pedigree store is needed for Prompt 8.
-* The world editor, parameter editing in the UI, charts and the lineage network view are not built
-  yet (Prompts 5, 6, 9). Parameters can be changed by editing an exported experiment JSON: the
-  state hash check will then refuse it, which is intended for now; an "edit parameters" path comes
-  with the laboratory interface.
-* Save files from a different simulator version load with a warning; there are no schema migrations
-  yet (schema 1 only).
+* World editing works through logged commands (replayable), and parameters can be edited in the
+  Model and World tabs. Charts and the lineage network view are not built yet (Prompts 6 and 9).
+* Save files from a different simulator version load with a warning; there are no schema migrations.
+  Saves from 0.3.0 (schema 1) lack the stage 4 layers; loading one is refused with a message. Start a new world.
+* Undo for map edits is not implemented; reset the world or reload a save instead.

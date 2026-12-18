@@ -1,4 +1,4 @@
-# Biological model guide (stage 3: genetics, development and resource economy, simulator 0.3.0)
+# Biological model guide (stage 4: environment and niches, simulator 0.4.0)
 
 Evidence tags, as in the design spec and in the app's Model tab:
 **[E]** established biology (textbook or review consensus); **[A]** model abstraction chosen for
@@ -140,20 +140,204 @@ Plants are modeled as running an inherited, bounded regulatory program, not arbi
 * **Dormant stress quiescence:** an active vascular plant whose dormancy module exceeds 0.9 (e.g. in
   drought) becomes quiescent.
 
-## 4. World and environment
+## 4. World and environment (stage 4)
 
-| Process | Modeled | Simplified / assumed | Parameters (default, range) | Tag |
-| --- | --- | --- | --- | --- |
-| Grid | Square cells (`cellSize_m` 1 m; 0.1 to 100) with index `y × width + x` and label `Cxx-yy`; default 48 × 32 cells | One weather draw per day for the whole world | `width`, `height` | [A] |
-| Patches | Voronoi mosaic of meadow, woodland, rock outcrop, wet hollow (14 patches by default; at least one of each); 4% boulders on other patches | Patch edges are sharp | `patchCount` 14 | [A] |
-| Gradients | Moisture (wetness index) rises from dry upland (north) to valley (south); canopy openness rises from shaded west to open east; elevation falls 40 m north to south | Static | — | [A] |
-| Substrate | Soil or rock. Rock holds 6 mm of water; vascular founders and seeds need soil; bryophytes grow on both | Soil fertility, available nutrients and mineral stress layers (section 5); no pH or separate N and P | — | [A] |
-| Weather | Two-state wet/dry Markov chain, gamma rainfall amounts (Richardson 1981); temperature = seasonal sinusoid + AR(1) anomaly, 1.5 °C cooler on wet days; humidity; dew on clear humid days | No lapse rate yet; no frost hardening | `wetAfterWet` 0.62, `wetAfterDry` 0.32, `rainShape` 0.8, `rainScale_mm` 6, `meanTemp_C` 10, `tempAmplitude_C` 10, `tempLag_d` 28 | [E] method, [A] values |
-| Day length | Astronomical day length from latitude and declination (Cooper 1969); default latitude 45° N | — | `latitude_deg` | [E] |
-| Light | PAR above canopy scales with day length and season, × 0.45 on wet days; cell canopy openness; Beer–Lambert attenuation by leaf area of taller plants in the same cell | Plants shade only their own cell | `canopyExtinctionK` 0.5 (0.3 to 0.9) | [E] physics, [A] strata |
-| Soil water | One bucket per cell: infiltration × (0.7 + 0.6 × wetness), evapotranspiration ∝ fill, groundwater seepage into wet cells | No lateral routing, no plant uptake from the bucket | `seepage_mm_d` 4 | [A] |
-| Surface water film | Index 0 to 1 and duration in hours, from rain (rain/3 mm), dew (0.55), and saturated soil (≥ 0.6); scaled by wetness. **Separate from soil moisture.** | No film thickness | `filmThreshold` 0.5, `filmMinHours` 2 h | [A] |
-| Pollinator field | Activity 0 to 1: warm (above 8 °C), dry, open cells are visited more | Insects are a field, not agents | — | [A] |
+Code: `src/engine/environment/` (`terrain.ts`, `geology.ts`, `hydrology.ts`, `weather.ts`,
+`climate.ts`, `world.ts`, `editing.ts`, `presets.ts`) and `src/engine/ecology/` (`disturbance.ts`,
+`niche.ts`). Every environmental value lives in a per-cell layer (data dictionary, "World") that
+the player can show on the map, inspect cell by cell, and edit (section 4.9).
+
+### 4.1 Grid, habitat patches and heterogeneity [A]
+
+| Modeled | Simplified / assumed | Parameters (default, range) | Tag |
+| --- | --- | --- | --- |
+| Square cells (`cellSize_m` 1 m; 0.1 to 100), default 48 × 32 | Every process works at cell resolution; one weather station for the world | `width`, `height`, `cellSize_m` | [A] |
+| Discontinuous patches: a Voronoi mosaic of meadow, woodland, rock outcrop and wet hollow, weighted by `patchWeights`; 4% scattered boulders; painted patches (corridors) | Sharp patch edges | `patchCount` 14, `patchWeights` | [A] |
+| Continuous gradients: elevation, wetness, canopy openness, soil properties | — | — | [A] |
+| Fine-grained microhabitats: fractal noise in elevation (feature size `featureSize_cells`), per-cell wetness noise, patchy parent material and boulders put contrasting conditions (rock and soil, wet and dry, acid and base) within a few metres | Noise is synthetic, not a real landscape | `terrain.relief_m`, `terrain.featureSize_cells`, `geology.layout` | [A] |
+
+### 4.2 Terrain and topography [E methods, A values]
+
+* **Elevation** = tilted plane (`tilt_m` over the map, falling north to south by default) + an
+  optional valley trough + fractal value noise (3 octaves). [A]
+* **Slope and aspect** by central finite differences; aspect is the downhill direction in degrees
+  clockwise from north (−1 on flat ground). [E method]
+* **Flow routing**: each cell drains to its steepest downhill neighbour (D8; O'Callaghan and Mark
+  1984). Contributing area (`flowAccum`, cells) accumulates from high to low; cells with no lower
+  neighbour inside the map are closed depressions. [E method]
+* **Wetness** combines relative elevation, the topographic wetness index ln(a / tan β) (Beven and
+  Kirkby 1979), water bodies and habitat. Water-table depth = 3 m × (1 − wetness). [A]
+* **Landform classes** (flat, ridge, upper, mid and lower slope, valley floor, depression) from
+  relative elevation, slope and a topographic position index (radius 2 cells). [A]
+* **Water bodies**: ponds (radius 1 to 2 cells) are placed in the lowest ground with a marsh fringe;
+  streams occupy cells whose contributing area exceeds `streamThreshold_cells`. Ponds and streams
+  have no establishment slots; marsh cells are waterlogged ground that flood-tolerant lineages
+  (water fern, willow-like shrub) handle best. [A]
+
+### 4.3 Microclimate [E direction, A values]
+
+* Temperature offset = −lapse rate × (elevation − mean elevation) + 1.5 °C × sin(slope) ×
+  cos(aspect − equatorward). Default lapse rate 0.0065 °C m⁻¹ (standard environmental lapse rate;
+  Barry 2008). [E lapse rate, A slope term]
+* Relative radiation = 1 + 0.9 × sin(slope) × cos(aspect − equatorward), clamped 0.4 to 1.4:
+  equator-facing slopes are sunnier, warmer and drier (higher evapotranspiration), poleward slopes
+  cooler and moister. [E direction, A magnitude]
+* Every temperature an organism experiences (photosynthesis Q10, frost, heat stress, development
+  cues, germination) is the station temperature plus its cell's offset.
+* Not modeled: cold-air pooling, canopy buffering of temperature, snow.
+
+### 4.4 Weather and climate [E methods, A values]
+
+**Climate** is the long-term statistics in `ClimateParams`; **weather** is one random draw per day
+from them (`drawWeather`). They are kept apart in code, in the UI (World tab: expected monthly
+normals beside the observed yearly record) and in saves.
+
+| Component | Modeled | Parameters (default) | Tag |
+| --- | --- | --- | --- |
+| Precipitation occurrence | Two-state wet/dry Markov chain (Richardson 1981); wet-day probability × (1 + seasonality × sin(season)): positive = summer rain, negative = Mediterranean winter rain | `wetAfterWet` 0.62, `wetAfterDry` 0.32, `precipSeasonality` 0 (−1 to 1) | [E method] |
+| Amounts | Gamma-distributed rain on wet days | `rainShape` 0.8, `rainScale_mm` 6, `precipScale` 1 | [E method] |
+| Temperature | Seasonal sinusoid + AR(1) anomaly; wet days 1.5 °C cooler; daily range larger on clear days | `meanTemp_C` 10, `tempAmplitude_C` 10, `tempLag_d` 28, `tempAnomalySD_C`, `tempAnomalyAR` | [E method] |
+| Humidity, dew | Relative humidity from wet/dry state and season; dew on clear humid nights | `dewEnabled` | [A] |
+| Wind | Direction is a random walk pulled toward the prevailing direction; speed AR(1) | `prevailingWindToward_deg` 90, `prevailingWindStrength` 0.3 | [A] |
+| Day length and light | Astronomical day length (Cooper 1969 declination); PAR scaled by day length and solar elevation, × 0.45 on wet days | `latitude_deg` 45 | [E] |
+| Drought spells | Start at `droughtsPerYear`, exponential length; wet-day probability × 0.15, +1 °C, lower humidity | 0.3 per year, mean 20 d | [A] |
+| Heat waves | Warm half of the year only; + `heatWaveAnomaly_C` | 0.3 per year, mean 5 d, +6 °C | [A] |
+| Frost and heat extremes | Emerge from the temperature process; frost uses daily minimum, heat stress uses daily maximum, both with the cell offset | — | [A] |
+| Trends | Mean temperature + `tempTrend_C_per_decade` × years; precipitation × (1 + `precipTrend_pct_per_decade`/100 × decades) | 0 | [A] |
+
+Drought and heat-wave starts are drawn from a separate random stream (`climate`), so changing their
+frequency does not shift the day-to-day weather sequence. `climateNormals` gives the expected
+monthly mean temperature, wet days, rainfall and day length for any year of the run (including
+trends); `state.climateLog` records what actually happened, year by year (mean temperature,
+rainfall, wet, frost, hot, drought and heat-wave days, extremes, fires). A test checks that 5 years
+of weather match the normals.
+
+### 4.5 Geology and soils [E direction, A values, S time acceleration]
+
+Geology and soil chemistry are separate but linked layers (Jenny 1941: soil = f(climate,
+organisms, relief, parent material, time)).
+
+* **Parent material** (per cell, fixed unless edited): granite, limestone, sandstone, shale,
+  serpentine (ultramafic), alluvium, peat, marine sediment. Each sets a texture, starting pH,
+  carbonate buffering, weathering rate, potential supply of K, Ca, Mg and P, metal load (high in
+  serpentine: Ni, Cr, Co are lumped as "metals") and salinity (marine). Layouts: bands, patches or
+  uniform. [E direction: Brady and Weil 2017; serpentine: Brady, Kruckeberg and Bradshaw 2005]
+* **Soil layers**: depth (cm), sand and clay (%), pH, organic matter (%), N, P, K, Ca, Mg
+  (relative availability 0 to 1), salinity (dS m⁻¹ as electrical conductivity), metals (0 to 1),
+  litter (gC m⁻²). Initial soils come from parent material, landform (shallow on ridges and steep
+  slopes, deep in valleys), and habitat (organic wet hollows, thin rock outcrops). [A]
+* **Derived properties** (`deriveSoil`): water-holding capacity = available water (mm per cm, from
+  texture and organic matter, after the shape of Saxton and Rawls 2006) × depth (to 100 cm);
+  infiltration capacity from texture, organic matter and trampling; fertility = a weighted
+  geometric mean of N, P, K, Ca, Mg × pH availability (nutrients are most available near pH 6.5)
+  × a Ca:Mg penalty below 0.5 (the serpentine syndrome) × a shallow-soil penalty. [A]
+* **Slow processes** (`soilProcesses`, every `soilStep_d` 30 days, deterministic):
+  weathering toward the parent material's supply (faster when warm and moist); soil formation
+  (~0.2 mm per year); leaching of Ca, Mg, K, N and salts by percolating water, slowed by carbonate;
+  pH relaxing toward a value set by base saturation (buffered toward pH 8 on limestone); litter
+  decomposition (k ≈ 0.4 per year at 10 °C, slowed by cold and waterlogging) feeding soil organic
+  matter and N mineralization (Chapin, Matson and Vitousek 2011); erosion of soil by runoff on
+  steep bare ground, deposited in the receiving cell; flood deposition of fine sediment. [E
+  direction, A rates]
+* **Time acceleration** [S]: soil processes run `soilTimeAcceleration` (10) times faster than real
+  time so that soil change is visible within a game session. Set it to 1 for real-time soils. This
+  is a playability choice; with it, soil change is too fast relative to plant generations.
+
+### 4.6 Hydrology [A, E concepts]
+
+Daily water balance per cell, routed from the highest to the lowest cell (D8):
+
+1. Interception: min(rain, 0.3 mm × LAI), LAI including the unsimulated overstory
+   (4 × (1 − canopy openness)). `interception_mm_per_LAI` 0.3.
+2. Infiltration up to the cell's capacity; the rest is infiltration-excess runoff (run-on to the
+   receiver, lost at the map edge, ponded in a closed depression).
+3. Evapotranspiration ∝ soil-water fill × relative radiation.
+4. Drainage above 75% of capacity, faster in sand (`drainage_d` 0.25); `interflowShare` (0.6)
+   moves downslope as interflow, the rest percolates below the root zone (drives leaching).
+5. Groundwater: where the water table is within 0.9 m, seepage adds water (`seepage_mm_d` 4).
+6. Saturation-excess runoff; ponds hold up to 400 mm, streams up to 40 mm and pass the rest on.
+   Ground with > 10 mm standing water is flooded (`floodDays` counts consecutive days).
+
+**Soil moisture vs free-water film.** Soil moisture (mm in the root zone) is what vascular roots
+and seed germination use. The free-water film (index 0 to 1 plus hours) is set by rain, dew,
+saturated soil, marsh (≥ 0.7) and standing water (1). It controls swimming sperm in bryophytes,
+lycophytes and ferns and the hydration of poikilohydric gametophytes. It plays no role in seed-plant
+fertilization. The two are separate variables, and a test checks that moist soil does not imply a
+film. [E: free water is required for flagellate sperm, Haufler et al. 2016; A: the index]
+
+Not modeled: snow, frozen soil, vertical soil layers, stream channels wider than a cell.
+
+### 4.7 Light and canopy [E physics, A strata]
+
+* PAR at the top of the simulated plants = above-canopy PAR × canopy openness × relative radiation
+  × exp(−k × side shade). Side shade = 0.5 × the mean leaf-area index of tall plants (taller than
+  max(1 m, half a cell)) in the 8 neighbouring cells, so a large tree shades its neighbours.
+* Within a cell, Beer–Lambert attenuation by the leaf area of taller plants (Monsi and Saeki 1953),
+  `canopyExtinctionK` 0.5.
+* Canopy openness is the unsimulated overstory; it recovers toward its base value (`canopyBase`)
+  over about 8 years after fire or clearing, so disturbance creates temporary open habitat.
+* Shade tolerance is heritable: light half-saturation = 10 × exp(−0.35 × shadeTolerance); the
+  QTL that raises it lowers maximum photosynthesis (trade-off; Valladares and Niinemets 2008). [A]
+
+### 4.8 Disturbance [E concepts, A rates]
+
+Disturbances both kill and open space: survivors and seed banks recolonize, and the open canopy and
+ash nutrients favour fast recruiters (Pickett and White 1985; Bond and Keeley 2005).
+
+| Kind | Modeled | Parameters (default) | Tag |
+| --- | --- | --- | --- |
+| Fire | Ignition at `fireIgnitionsPerYear` × dryness on dry days; spread to the 8 neighbours with probability from fuel (biomass + litter), dryness, `fireSpread` and wind; stopped by water and barriers. Survival: seeds 0.85, gametophytes 0.25, sporophytes rise with height, stored reserves, defense and thermal tolerance; survivors lose 60% biomass. Ash: P, K, Ca up, pH +0.2, N −10%, litter burned, canopy opens to 0.92 | 0.1 per year, `fireSpread` 0.35 | [A] |
+| Grazing | Daily biomass loss 1% × grazing × palatability, palatability = exp(−0.5 × defense), sporophytes under 2 m; very small plants can die. Defense is costly (stage 3 allocation), so this is a trade-off (Coley, Bryant and Chapin 1985) | per-cell `grazing` 0 (meadows 0 by default; `meadowGrazing`) | [A] |
+| Trampling | Kills plants under 0.3 m with a small daily probability; lowers infiltration | per-cell `trampling` 0 | [A] |
+| Flooding | Emerges from hydrology; user floods add 150 mm standing water. Waterlogging lowers carbon gain unless flood tolerant | `floodToleranceDays` 10 | [A] |
+| Erosion | Emerges from runoff (section 4.5); user erosion removes 80% of soil depth, litter, half the N and P, and 70% of individuals | — | [A] |
+| Clearing | User tool: kills everything in the cells and removes seed banks and litter | — | [S tool] |
+
+### 4.9 Niches: tolerance curves and performance [E concepts, A curves]
+
+Performance is not one fitness number. Daily carbon gain = maximum rate × the product of factors
+(each 0 to 1), shown per individual in the Inspector:
+
+| Factor | Curve | Heritable modifier (QTL) | Trade-off |
+| --- | --- | --- | --- |
+| light | saturating in PAR, half-saturation from shadeTolerance | SHD1 | −0.3 photosynthesis |
+| temperature | Q10 response to cell temperature, cold limitation | (stage 3 thermalTolerance) | — |
+| water | soil moisture vs water-use trait; poikilohydric gametophytes use the film | (stage 3 waterUse) | — |
+| nutrients | available nutrients × mycorrhiza | — | — |
+| pH | Gaussian around pHOpt + 0.5 × pHOptimum, width pHBreadth × exp(0.25 × trait) | PHO1, PHB1 | breadth costs exp(−0.12 × trait) at the optimum (generalist cost) |
+| salinity | 1 / (1 + (EC / tolerance)²) (Munns and Tester 2008) | mineralTolerance | (stage 3) |
+| metals | 1 − 0.9 × (metals + 0.6 × Al toxicity at low pH) × exp(−0.7 × metalTolerance) (Kochian et al. 2015) | MET1 | +0.3 respiration |
+| flood | 1 − waterlogging × 0.8 × (1 − tolerance) (Voesenek and Bailey-Serres 2015) | FLD1 (sporophyte) | −0.4 water-use efficiency |
+| heat | 1 above heatMax_C, then −0.15 per °C | HEA1 | −0.4 thermal (cold) tolerance |
+
+Lineage niche centres (`pHOpt`, `pHBreadth`, `floodTol`, `heatMax_C`, `salinityTol_dSm`,
+`moistPref`) are template parameters, editable in the Model tab; directions follow the organisms
+each template stands for (calcicole ephedra, acidophile clubmoss, flood-tolerant water fern and
+willow-like shrub, drought-adapted cycad) [A values]. Because these traits are heritable QTLs, a
+lineage's niche can shift, widen (niche expansion, with the generalist cost) or narrow under
+selection; plasticity comes from the stage 3 regulatory network. The census records each lineage's
+realized niche (mean and SD of pH, moisture, temperature offset, light, salinity and metals where
+it lives, and its mean niche traits), shown in the Genetics tab, so niche shifts can be followed
+through time. Specialization trades off through the costs above (Grime 1977 for the general
+principle). [A]
+
+### 4.10 Editing and presets
+
+The World tab tools change layers through commands: soil and terrain values (elevation, parent
+material, substrate, depth, texture, pH, organic matter, N, P, K, Ca, Mg, salinity, metals,
+overstory openness, grazing, trampling, mycorrhiza), water bodies (stream, pond, marsh, dry),
+barriers (block establishment, seed and spore dispersal, and fire) and corridors (painted habitat),
+disturbances (fire, flood, erosion, clearing), and any climate or model parameter. Edits are logged
+with their tick, so an edited experiment replays exactly from its seed and command log (tested).
+Parameter edits are clamped to plausible ranges.
+
+Presets (all values editable afterwards): temperate valley (default), montane slope (20 m cells,
+450 m relief, so the lapse rate matters), Mediterranean scrub (winter rain, summer drought, fire,
+grazing), boreal peatland (cold, short season, acid granite and peat), serpentine and limestone
+mosaic, coastal salt marsh (marine sediment, salinity), tropical wet lowland (warm, wet, deep
+weathered soils), and divided landscape (a barrier with one gap, for vicariance experiments). Founders in presets are placed by
+niche suitability (rejection sampling). Preset values are model choices made to create contrasting
+conditions, not calibrated sites. [A/S]
 
 ## 5. Physiology, resource economy and mortality (stage 3)
 
@@ -411,3 +595,24 @@ stage are not calibrated against these sources; they inform structure and direct
 * Taiz, Zeiger, Møller and Murphy (2015). *Plant Physiology and Development*, 6th ed. Sinauer (resource allocation, ABA and photoperiod signalling, phytochrome shade responses).
 * Wang (2014). Regulation of flowering time by the miR156-mediated age pathway. *Journal of Experimental Botany* 65: 4723–4730.
 * Bloom, Chapin and Mooney (1985). Resource limitation in plants: an economic analogy. *Annual Review of Ecology and Systematics* 16: 363–392.
+
+Added in stage 4 (environment and niches). These were not opened in this stage; they are standard
+references for the methods and directions used, and numbers are not calibrated against them.
+
+* Beven and Kirkby (1979). A physically based, variable contributing area model of basin hydrology. *Hydrological Sciences Bulletin* 24(1): 43–69 (topographic wetness index).
+* O'Callaghan and Mark (1984). The extraction of drainage networks from digital elevation data. *Computer Vision, Graphics, and Image Processing* 28: 323–344 (D8 flow routing).
+* Barry (2008). *Mountain Weather and Climate*, 3rd ed. Cambridge University Press (lapse rates, slope and aspect effects on radiation).
+* Jenny (1941). *Factors of Soil Formation*. McGraw-Hill.
+* Brady and Weil (2017). *The Nature and Properties of Soils*, 15th ed. Pearson (texture, water holding, pH and nutrient availability, weathering and leaching).
+* Saxton and Rawls (2006). Soil water characteristic estimates by texture and organic matter for hydrologic solutions. *Soil Science Society of America Journal* 70: 1569–1578.
+* Chapin, Matson and Vitousek (2011). *Principles of Terrestrial Ecosystem Ecology*, 2nd ed. Springer (decomposition, mineralization).
+* Brady, Kruckeberg and Bradshaw (2005). Evolutionary ecology of plant adaptation to serpentine soils. *Annual Review of Ecology, Evolution, and Systematics* 36: 243–266.
+* Kochian, Piñeros, Liu and Magalhaes (2015). Plant adaptation to acid soils: the molecular basis for crop aluminum resistance. *Annual Review of Plant Biology* 66: 571–598.
+* Munns and Tester (2008). Mechanisms of salinity tolerance. *Annual Review of Plant Biology* 59: 651–681.
+* Voesenek and Bailey-Serres (2015). Flood adaptive traits and processes: an overview. *New Phytologist* 206: 57–73.
+* Monsi and Saeki (1953). Über den Lichtfaktor in den Pflanzengesellschaften und seine Bedeutung für die Stoffproduktion. *Japanese Journal of Botany* 14: 22–52 (canopy light extinction).
+* Valladares and Niinemets (2008). Shade tolerance, a key plant feature of complex nature and consequences. *Annual Review of Ecology, Evolution, and Systematics* 39: 237–257.
+* Pickett and White (eds) (1985). *The Ecology of Natural Disturbance and Patch Dynamics*. Academic Press.
+* Bond and Keeley (2005). Fire as a global 'herbivore': the ecology and evolution of flammable ecosystems. *Trends in Ecology and Evolution* 20: 387–394.
+* Coley, Bryant and Chapin (1985). Resource availability and plant antiherbivore defense. *Science* 230: 895–899.
+* Grime (1977). Evidence for the existence of three primary strategies in plants and its relevance to ecological and evolutionary theory. *American Naturalist* 111: 1169–1194.

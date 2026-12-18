@@ -1,6 +1,6 @@
 # Architecture overview
 
-Stage 1 (foundation). Follows section 7 and 8 of the design spec, with the differences listed at the end.
+Stages 1 to 4 (simulator 0.4.0). Follows sections 7 and 8 of the design spec, with the differences listed at the end.
 
 ## Layers
 
@@ -25,11 +25,11 @@ Stage 1 (foundation). Follows section 7 and 8 of the design spec, with the diffe
 | Folder | Responsibility |
 | --- | --- |
 | `core/` | `types.ts` (state types), `params.ts` (scenario and global parameters, versions), `rng.ts` (sfc32 streams), `clock.ts` (tick, season, year, day length), `simulation.ts` (construction and the pipeline), `context.ts` (per-phase context), `events.ts`, `hash.ts` |
-| `environment/` | `world.ts` (grid, cell and patch ids, gradients, Voronoi patches), `weather.ts` (daily weather), `hydrology.ts` (soil water bucket, water film, pollinator field) |
+| `environment/` | `world.ts` (grid, weighted Voronoi patches, world construction, wetness), `terrain.ts` (fractal elevation, slope, aspect, D8 flow, contributing area, landforms, water bodies, static microclimate), `geology.ts` (parent materials, initial soils, derived soil properties, slow soil processes), `weather.ts` (daily weather from climate statistics, trends, drought spells, heat waves), `climate.ts` (expected normals, per-year climate record), `hydrology.ts` (routed daily water balance, ponding, flooding, water film, pollinator field), `editing.ts` (edit commands, parameter paths and limits), `presets.ts` (8 contrasting environments) |
 | `organisms/` | `individual.ts`: creation with ploidy and transition checks, `setStage`, `kill`, size allometry, slot accounting |
 | `lifecycles/` | `types.ts` (template interface), `bryophytes.ts` (factory: moss, liverwort, hornwort), `freeSporingVascular.ts` (homosporous and heterosporous factories: clubmoss, spikemoss, fern, water fern), `seedPlant.ts` (perennial seed-plant factory), `gymnosperms.ts` (conifer, cycad, Ginkgo, Ephedra), `angiosperms.ts` (annual herb, perennial herb, wind shrub), `common.ts`, `registry.ts` (14 templates grouped by clade) |
 | `genetics/` | `architecture.ts` (chromosomes, 24 traits, QTLs with pleiotropy and dominance, markers, epistasis, locus map), `grn.ts` (signals, regulators, developmental modules, bounded network update), `genome.ts` (meiosis with Haldane crossovers on linked chromosomes, syngamy, mitotic copy, mutation by locus kind, phase- and ploidy-aware expression with a per-genome cache, S-alleles and XY helpers) |
-| `ecology/` | `physiology.ts` (light, water, nutrients, carbon economy, storage, allocation, GRN stepping), `development.ts` (signals for the GRN, module accessors, root/rhizoid and leaf allocation), `mortality.ts`, `census.ts` (also computes population genetics) |
+| `ecology/` | `physiology.ts` (light, water, nutrients, carbon economy, storage, allocation, GRN stepping), `development.ts` (signals for the GRN, module accessors, root/rhizoid and leaf allocation), `mortality.ts`, `census.ts` (also computes population genetics and realized niches), `disturbance.ts` (fire, grazing, trampling, user disturbances, canopy recovery), `niche.ts` (tolerance curves, edaphic performance factors, founder suitability, realized niches) |
 | `reproduction/` | `waterFilmFertilization.ts` (surface film or wet soil), `seedPlants.ts` (ovules, wind and animal pollination, gametophytic SI, single, gnetalean and double fertilization, seed maturation), `propagules.ts`, `dispersal.ts`, `recruitment.ts` |
 | `speciation/` | `lineages.ts`: lineage records, zygote and generation-interval accounting, extinction detection; `popgen.ts`: He, Ho, F_IS, F_ST, Nm, allelic richness, Ne and selfing share per lineage, and trait summaries with correlations |
 
@@ -43,30 +43,44 @@ plants and the seed-plant routines throw for free-sporing plants.
 
 | # | Phase id | What runs | Design-spec phase |
 | --- | --- | --- | --- |
-| 1 | `commands` | queued user commands (introductions), logged | 1 Commands |
-| 2 | `calendar` | season and year boundary events | 2 Calendar |
-| 3 | `weather` | daily weather draw | 3 Weather |
-| 4 | `hydrology` | soil water bucket, surface water film and duration | 5 Hydrology |
-| 5 | `light` | leaf area per cell | 6 Light |
-| 6 | `fields` | pollinator activity field | 7 Signals and biotic fields |
-| 7 | `physiology` | light by height in each cell, carbon gain, respiration, host transfer, growth, hydration, stress | 9 Acquisition, 10 Allocation and growth |
-| 8 | `development` | template stage transitions, gametangia, seed germination | 11 Stage transitions |
-| 9 | `mortality` | hazards; dependants of dead hosts die | 12 Mortality |
-| 10 | `gameteTransfer` | water-film sperm (bryophytes, lycophytes, ferns); pollination (seed plants) | 13 Male gamete transfer |
-| 11 | `fertilization` | pollen-tube timers, single or double fertilization, seed maturation | 14 Fertilization and embryo development |
-| 12 | `sporogenesis` | meiosis in sporangia and release of spore and pollen cohorts; cones, ovules; clonal growth | 14 (sporangia), 15 Asexual reproduction |
-| 13 | `dispersal` | cohorts split into packets and moved; new seeds moved | 16 Dispersal |
-| 14 | `recruitment` | bank viability loss, germination with lazy genotype realization | 17 Propagule bank and establishment |
-| 15 | `statistics` | census every 30 ticks; extinction check each year | 18 Logging, census |
+| 1 | `commands` | queued user commands (introductions, map edits, water, barriers, habitat painting, disturbances, parameter changes), logged | 1 Commands |
+| 2 | `calendar` | season and year boundary events; slow soil processes every `soilStep_d` days | 2 Calendar |
+| 3 | `weather` | daily weather draw from the climate (with trends, drought spells, heat waves); per-year climate record | 3 Weather |
+| 4 | `hydrology` | routed water balance (interception, infiltration, runoff, evapotranspiration, drainage, seepage, ponding, flooding), water film | 5 Hydrology |
+| 5 | `light` | leaf area per cell, side shade from tall neighbours | 6 Light |
+| 6 | `fields` | pollinator activity field, nutrient resupply | 7 Signals and biotic fields |
+| 7 | `disturbance` | canopy recovery, grazing, trampling, fire ignition and spread | 4 Disturbance |
+| 8 | `physiology` | light by height, carbon gain × niche factors, respiration, host transfer, growth, hydration, stress, GRN | 8 Development program, 9 Acquisition, 10 Allocation and growth |
+| 9 | `development` | template stage transitions, gametangia, seed germination | 11 Stage transitions |
+| 10 | `mortality` | hazards; dependants of dead hosts die | 12 Mortality |
+| 11 | `gameteTransfer` | water-film sperm (bryophytes, lycophytes, ferns); pollination (seed plants) | 13 Male gamete transfer |
+| 12 | `fertilization` | pollen-tube timers, single or double fertilization, seed maturation | 14 Fertilization and embryo development |
+| 13 | `sporogenesis` | meiosis in sporangia and release of spore and pollen cohorts; cones, ovules; clonal growth | 14 (sporangia), 15 Asexual reproduction |
+| 14 | `dispersal` | cohorts split into packets and moved (stopped by barriers); new seeds moved | 16 Dispersal |
+| 15 | `recruitment` | bank viability loss, germination with lazy genotype realization (no slots on barriers, ponds, streams) | 17 Propagule bank and establishment |
+| 16 | `statistics` | census every 30 ticks (with realized niches); extinction check each year | 18 Logging, census |
 
-Spec phases not yet present: 4 Disturbance (Prompt 5) and 8 Development program, the regulatory
-network (Prompt 4). Template guards stand in for the network in this stage.
+Disturbance runs after the light and field phases and before physiology, which differs from the
+spec's order (disturbance before hydrology): a fire's open canopy and ash then affect the same
+day's growth, and the day's water balance is computed on the pre-fire canopy. All spec phases are
+now present.
+
+## Editing between ticks (stage 4)
+
+The editor calls `queueCommand` and then `applyPendingCommands`, which runs only the commands phase
+as if it were the start of the next tick (the tick counter is advanced and restored), and logs the
+commands with that tick. Nothing else runs in between, so the state is identical to queueing the
+commands and stepping; a test checks both paths give the same state hash, and that replaying a run
+from its seed and `commandLog` reproduces it exactly. Edits that change elevation recompute
+topography, wetness and microclimate; soil edits recompute water capacity, infiltration and
+fertility. The renderer keeps small caches (elevation range for hillshading) that the UI clears
+after each edit.
 
 ## Determinism
 
-* Every random draw comes from one of 12 named sfc32 streams (`world`, `weather`, `founders`,
+* Every random draw comes from one of 16 named sfc32 streams (`world`, `weather`, `founders`,
   `development`, `mortality`, `gametes`, `meiosis`, `mutation`, `clonal`, `dispersal`,
-  `establishment`, `order`), seeded by hashing `seed::streamName`. Stream positions live in the state.
+  `establishment`, `order`, and from stage 4 `terrain`, `soil`, `climate`, `disturbance`), seeded by hashing `seed::streamName`. Stream positions live in the state.
 * Individuals are visited in id order; ids come from a counter in the state. Contests inside a cell
   (several receptive females) use a shuffle from the `order` stream.
 * Each phase sees the state as it was when the phase began: births are buffered and appended at the
@@ -103,8 +117,9 @@ was about 40 ms).
 ## Differences from the design spec in this stage
 
 * The engine runs on the main thread inside a frame budget, not in a Web Worker. At the default
-  world size a tick takes about 8 to 55 ms (stage 3, 14 lineages, up to 12,000 individuals), so the page stays responsive; moving the engine to a worker is
-  listed as the next performance increment.
+  world size a tick takes about 15 to 56 ms (stage 4, 14 lineages, up to about 9,000 individuals),
+  so the page stays responsive; moving the engine to a worker (with a main-thread fallback) is the
+  next performance increment.
 * World layers are plain number arrays rather than `Float32Array`, which keeps saves simple JSON.
   Typed arrays come with the worker move.
 * Seed-plant female gametophytes live in ovule records, as specified; spores and pollen are cohorts

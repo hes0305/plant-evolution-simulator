@@ -36,7 +36,7 @@ export function signalsFor(ctx: Ctx, ind: Individual, sd: StageDef, inp: SignalI
   // Order must match SIGNALS: dayLength, temperature, water, light, carbon, size, age, chill, nutrients.
   const s = sig;
   s[0] = clamp((w.dayLength_h - 12) / 4, -1.5, 1.5);
-  s[1] = clamp((w.tmean_C - 10) / 10, -2, 2);
+  s[1] = clamp((w.tmean_C + ctx.state.world.layers.tempOffset_C[ind.cell] - 10) / 10, -2, 2);
   s[2] = sd.poikilohydric ? (inp.hydrated ? 0.6 : -0.6) : clamp((inp.moisture - 0.5) * 2, -1, 1);
   s[3] = clamp((inp.lightRel - 0.5) * 2, -1, 1);
   s[4] = b > 0 ? clamp((ind.resources.carbon_gC + ind.resources.storage_gC) / b * 5 - 0.5, -1, 1) : 0;

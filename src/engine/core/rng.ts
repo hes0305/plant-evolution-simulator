@@ -132,5 +132,6 @@ export class Rng {
 export const STREAM_NAMES = [
   'world', 'weather', 'founders', 'development', 'mortality', 'gametes', 'meiosis',
   'mutation', 'clonal', 'dispersal', 'establishment', 'order',
+  'terrain', 'soil', 'climate', 'disturbance',
 ] as const;
 export type StreamName = (typeof STREAM_NAMES)[number];

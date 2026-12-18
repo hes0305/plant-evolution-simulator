@@ -6,18 +6,53 @@ import type { Individual, PatchKind, SimState, TemplateId } from '../engine/core
 import { TEMPLATES } from '../engine/lifecycles/registry';
 import type { Glyph, StageDef } from '../engine/lifecycles/types';
 
-export type MapLayer = 'habitat' | 'moisture' | 'film' | 'light' | 'nutrients' | 'mineral' | 'mycorrhiza' | 'elevation';
+export type MapLayer =
+  | 'habitat' | 'elevation' | 'slope' | 'aspect' | 'landform' | 'water' | 'moisture' | 'film' | 'waterTable'
+  | 'light' | 'microclimate' | 'radiation' | 'parentMaterial' | 'soilDepth' | 'sand' | 'pH' | 'organicMatter'
+  | 'nitrogen' | 'phosphorus' | 'calcium' | 'salinity' | 'metals' | 'fertility' | 'nutrients' | 'mineral' | 'litter'
+  | 'mycorrhiza' | 'grazing' | 'trampling' | 'fire' | 'disturbance';
 
+/** Layer labels, grouped for the layer menu (group name before the first colon). */
 export const LAYER_LABELS: Record<MapLayer, string> = {
-  habitat: 'Habitat patches and substrate',
-  moisture: 'Soil moisture (fraction of capacity)',
-  film: 'Surface water film today (0 to 1)',
-  light: 'Light at ground level (relative)',
-  nutrients: 'Available soil nutrients (relative, 0 to 1)',
-  mineral: 'Mineral or salinity stress (0 to 1)',
-  mycorrhiza: 'Mycorrhizal soil fungus (0 to 1)',
-  elevation: 'Elevation (m)',
+  habitat: 'Habitat: patches, substrate, water and barriers',
+  elevation: 'Terrain: elevation (m, shaded relief)',
+  slope: 'Terrain: slope (degrees)',
+  aspect: 'Terrain: aspect (direction the slope faces)',
+  landform: 'Terrain: landform class',
+  water: 'Water: water bodies and standing water',
+  moisture: 'Water: soil moisture (fraction of capacity)',
+  film: 'Water: surface water film today (0 to 1)',
+  waterTable: 'Water: depth to water table (m)',
+  light: 'Climate: light at ground level (relative)',
+  microclimate: 'Climate: temperature offset (degC, lapse rate and aspect)',
+  radiation: 'Climate: relative solar radiation (slope and aspect)',
+  parentMaterial: 'Geology: parent material',
+  soilDepth: 'Soil: depth (cm)',
+  sand: 'Soil: sand (%)',
+  pH: 'Soil: pH',
+  organicMatter: 'Soil: organic matter (%)',
+  nitrogen: 'Soil: available nitrogen (0 to 1)',
+  phosphorus: 'Soil: available phosphorus (0 to 1)',
+  calcium: 'Soil: calcium to magnesium balance',
+  salinity: 'Soil: salinity (dS/m)',
+  metals: 'Soil: toxic metals (0 to 1)',
+  fertility: 'Soil: fertility (nutrient supply, 0 to 1)',
+  nutrients: 'Soil: available nutrients today (0 to 1)',
+  mineral: 'Soil: combined mineral stress (0 to 1)',
+  litter: 'Disturbance: litter and fuel (gC/m2)',
+  mycorrhiza: 'Biota: mycorrhizal soil fungus (0 to 1)',
+  grazing: 'Disturbance: grazing pressure (0 to 1)',
+  trampling: 'Disturbance: trampling pressure (0 to 1)',
+  fire: 'Disturbance: years since fire',
+  disturbance: 'Disturbance: years since any disturbance',
 };
+
+export const PM_COLORS: [number, number, number][] = [
+  [230, 190, 190], [235, 235, 205], [240, 215, 160], [170, 160, 150], [120, 160, 120], [205, 185, 145], [110, 85, 60], [190, 215, 235],
+];
+export const LANDFORM_COLORS: [number, number, number][] = [
+  [235, 235, 220], [200, 120, 90], [225, 170, 120], [230, 205, 150], [190, 215, 160], [150, 200, 190], [110, 160, 200],
+];
 
 export interface RenderOptions {
   cellPx: number;
@@ -50,30 +85,96 @@ function stageOf(ind: Individual): StageDef {
   return m.get(ind.stage)!;
 }
 
+let elevRange: { arr: number[]; tick: number; min: number; max: number } | null = null;
+function rangeOf(arr: number[], tick: number) {
+  let min = Infinity, max = -Infinity;
+  for (const v of arr) { if (v < min) min = v; if (v > max) max = v; }
+  return { arr, tick, min, max };
+}
+/** Forces the elevation colour range to be recomputed (after an edit within the same tick). */
+export function invalidateRenderCaches(): void { elevRange = null; }
+
+const WATER_RGB: [number, number, number] = [80, 140, 210];
+const seq = (lo: [number, number, number], hi: [number, number, number], v: number, min: number, max: number) => rgb(mix(lo, hi, (v - min) / (max - min || 1)));
+
 export function cellColor(state: SimState, cell: number, layer: MapLayer): string {
   const L = state.world.layers;
+  const yrs = (t: number) => (t < 0 ? 99 : (state.tick - t) / 365);
   switch (layer) {
     case 'habitat': {
+      if (L.barrier[cell] === 1) return 'rgb(60,60,60)';
+      if (L.water[cell] === 2 || L.water[cell] === 1) return rgb(WATER_RGB);
       const kind = state.world.patches[L.patchId[cell]].kind;
-      const base = PATCH_COLORS[kind];
+      let base = PATCH_COLORS[kind];
+      if (L.water[cell] === 3) base = mix(base, [120, 170, 160], 0.5);
+      if (L.lastFire[cell] >= 0 && state.tick - L.lastFire[cell] < 365) base = mix(base, [70, 60, 55], 0.5);
       return rgb(L.substrate[cell] === 1 && kind !== 'rockOutcrop' ? mix(base, [150, 146, 140], 0.6) : base);
+    }
+    case 'elevation': {
+      if (!elevRange || elevRange.arr !== L.elevation_m || elevRange.tick !== state.tick) elevRange = rangeOf(L.elevation_m, state.tick);
+      const t = (L.elevation_m[cell] - elevRange.min) / Math.max(0.01, elevRange.max - elevRange.min);
+      const base = mix([95, 140, 95], [235, 225, 200], t);
+      // Hillshade from the northwest.
+      const asp = L.aspect_deg[cell];
+      const shade = asp < 0 ? 1 : 1 + 0.6 * Math.sin((L.slope_deg[cell] * Math.PI) / 180) * Math.cos(((asp - 315) * Math.PI) / 180);
+      return rgb([base[0] * shade, base[1] * shade, base[2] * shade].map((v) => Math.min(255, v)) as [number, number, number]);
+    }
+    case 'slope': return seq([245, 245, 235], [150, 60, 40], L.slope_deg[cell], 0, 40);
+    case 'aspect': {
+      const a = L.aspect_deg[cell];
+      if (a < 0) return 'rgb(235,235,235)';
+      const southness = Math.cos(((a - 180) * Math.PI) / 180);
+      return rgb(mix([90, 120, 200], [230, 140, 60], (southness + 1) / 2));
+    }
+    case 'landform': return rgb(LANDFORM_COLORS[L.landform[cell]] ?? [200, 200, 200]);
+    case 'water': {
+      if (L.water[cell] === 2 || L.water[cell] === 1) return rgb(WATER_RGB);
+      if (L.water[cell] === 3) return 'rgb(120,175,170)';
+      if (L.floodDays[cell] > 0) return 'rgb(110,160,220)';
+      return seq([245, 240, 225], [150, 190, 230], L.surfaceWater_mm[cell] + L.wetness[cell] * 10, 0, 20);
     }
     case 'moisture':
       return rgb(mix([236, 220, 180], [40, 110, 190], L.soilWater_mm[cell] / L.whc_mm[cell]));
     case 'film':
       return rgb(mix([240, 236, 226], [0, 150, 200], L.film[cell]));
+    case 'waterTable': return seq([40, 90, 180], [240, 230, 210], L.waterTable_m[cell], 0, 3);
     case 'light': {
-      const ground = L.canopyOpenness[cell] * Math.exp(-state.params.canopyExtinctionK * L.leafArea_m2[cell] / (state.world.cellSize_m ** 2));
+      const ground = L.canopyOpenness[cell] * L.radiation[cell] * Math.exp(-state.params.canopyExtinctionK * (L.leafArea_m2[cell] / (state.world.cellSize_m ** 2) + L.sideShade[cell]));
       return rgb(mix([40, 50, 40], [250, 236, 150], ground));
     }
+    case 'microclimate': {
+      const v = L.tempOffset_C[cell];
+      return v >= 0 ? seq([245, 245, 245], [220, 80, 50], v, 0, 3) : seq([245, 245, 245], [60, 110, 210], -v, 0, 3);
+    }
+    case 'radiation': return seq([70, 80, 120], [255, 220, 120], L.radiation[cell], 0.4, 1.4);
+    case 'parentMaterial': return rgb(PM_COLORS[L.parentMaterial[cell]] ?? [200, 200, 200]);
+    case 'soilDepth': return seq([235, 225, 200], [110, 75, 45], L.soilDepth_cm[cell], 0, 120);
+    case 'sand': return seq([150, 110, 90], [245, 225, 150], L.sand_pct[cell], 0, 100);
+    case 'pH': {
+      const v = L.pH[cell];
+      return v < 6.5 ? rgb(mix([210, 60, 60], [235, 235, 210], (v - 3.5) / 3)) : rgb(mix([235, 235, 210], [60, 90, 200], (v - 6.5) / 2.5));
+    }
+    case 'organicMatter': return seq([235, 225, 200], [60, 45, 30], Math.log1p(L.organicMatter_pct[cell]), 0, Math.log1p(60));
+    case 'nitrogen': return seq([245, 240, 220], [40, 120, 50], L.nitrogen[cell], 0, 1);
+    case 'phosphorus': return seq([245, 240, 220], [150, 60, 150], L.phosphorus[cell], 0, 1);
+    case 'calcium': {
+      const r = L.calcium[cell] / Math.max(0.02, L.magnesium[cell]);
+      return r < 1 ? rgb(mix([110, 160, 110], [240, 240, 225], r)) : rgb(mix([240, 240, 225], [200, 200, 240], (r - 1) / 2));
+    }
+    case 'salinity': return seq([245, 245, 240], [200, 120, 40], L.salinity_dSm[cell], 0, 12);
+    case 'metals': return seq([245, 245, 240], [90, 130, 90], L.metals[cell], 0, 0.8);
+    case 'fertility': return seq([240, 230, 210], [60, 120, 40], L.fertility[cell], 0, 1);
     case 'nutrients':
       return rgb(mix([246, 238, 214], [60, 120, 40], L.soilNutrients[cell]));
     case 'mineral':
       return rgb(mix([240, 240, 236], [170, 60, 140], L.mineralStress[cell] / 0.6));
+    case 'litter': return seq([245, 240, 225], [120, 80, 40], L.litter_gC_m2[cell], 0, 400);
     case 'mycorrhiza':
       return rgb(mix([240, 236, 226], [120, 70, 30], L.mycorrhiza[cell]));
-    case 'elevation':
-      return rgb(mix([90, 100, 110], [245, 245, 240], L.elevation_m[cell] / 45));
+    case 'grazing': return seq([245, 245, 235], [190, 120, 40], L.grazing[cell], 0, 1);
+    case 'trampling': return seq([245, 245, 235], [120, 90, 70], L.trampling[cell], 0, 1);
+    case 'fire': return L.lastFire[cell] < 0 ? 'rgb(235,235,225)' : seq([40, 30, 25], [235, 200, 150], yrs(L.lastFire[cell]), 0, 10);
+    case 'disturbance': return L.lastDisturbance[cell] < 0 ? 'rgb(235,235,225)' : seq([150, 40, 40], [235, 225, 200], yrs(L.lastDisturbance[cell]), 0, 5);
   }
 }
 
@@ -112,6 +213,7 @@ function glyphRadius(ind: Individual, sd: StageDef, cellPx: number): number {
 }
 
 export function renderWorld(g: CanvasRenderingContext2D, state: SimState, o: RenderOptions): void {
+  elevRange = null;
   const { width, height } = state.world;
   const px = o.cellPx;
   for (let y = 0; y < height; y++) {
@@ -121,6 +223,17 @@ export function renderWorld(g: CanvasRenderingContext2D, state: SimState, o: Ren
       g.fillRect(x * px, y * px, px, px);
     }
   }
+  // Barriers are drawn on every layer (dark cross-hatch).
+  const L = state.world.layers;
+  g.strokeStyle = 'rgba(20,20,20,0.85)';
+  g.lineWidth = 1.5;
+  g.beginPath();
+  for (let c = 0; c < L.barrier.length; c++) {
+    if (L.barrier[c] !== 1 || o.layer === 'habitat') continue;
+    const x = (c % width) * px, y = Math.floor(c / width) * px;
+    g.moveTo(x, y); g.lineTo(x + px, y + px); g.moveTo(x + px, y); g.lineTo(x, y + px);
+  }
+  g.stroke();
   if (px >= 10) {
     g.strokeStyle = 'rgba(0,0,0,0.05)';
     g.lineWidth = 1;

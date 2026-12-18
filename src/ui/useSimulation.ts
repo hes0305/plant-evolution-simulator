@@ -4,7 +4,7 @@
  * budget so the page stays responsive at high speeds.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createSimulation, step, type SimState, nextSeasonStartTick, nextYearStartTick } from '../engine';
+import { createSimulation, step, type SimState, type ScenarioSettings, type SimParams, nextSeasonStartTick, nextYearStartTick } from '../engine';
 
 export type RunMode = 'idle' | 'running' | 'paused';
 
@@ -68,9 +68,11 @@ export function useSimulation(initialSeed: string) {
   const stepOnce = useCallback(() => { targetRef.current = null; setMode((m) => (m === 'running' ? 'paused' : m === 'idle' ? 'paused' : m)); step(simRef.current); bump(); }, [bump]);
   const advanceSeason = useCallback(() => { targetRef.current = nextSeasonStartTick(simRef.current.tick); if (modeRef.current === 'idle') setMode('paused'); }, []);
   const advanceYear = useCallback(() => { targetRef.current = nextYearStartTick(simRef.current.tick); if (modeRef.current === 'idle') setMode('paused'); }, []);
-  const reset = useCallback((seed: string) => {
+  const reset = useCallback((seed: string, scenario?: ScenarioSettings, params?: SimParams) => {
     targetRef.current = null;
-    simRef.current = createSimulation({ seed });
+    // Reset keeps the current world's scenario and parameters unless new ones are given (presets).
+    const cur = simRef.current;
+    simRef.current = createSimulation({ seed, scenario: scenario ?? cur.scenario, params: params ?? (scenario ? undefined : cur.params) });
     setMode('idle');
     bump();
   }, [bump]);

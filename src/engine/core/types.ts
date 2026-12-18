@@ -30,6 +30,8 @@ export interface Patch {
   /** Seed point of the Voronoi tessellation, in cell coordinates. */
   x: number;
   y: number;
+  /** True for patches created by the habitat brush (corridors). */
+  painted?: boolean;
 }
 
 /** Per-cell world layers. Arrays are indexed by cell index = y * width + x. */
@@ -58,9 +60,81 @@ export interface WorldLayers {
   /** Soil fertility (static) and plant-available mineral nutrients (dynamic), 0..1 [A]. */
   fertility: number[];
   soilNutrients: number[];
-  /** Mineral stress (saline or metal-rich ground), 0..1 (static) [A]. */
+  /** Combined mineral stress for display: salinity, toxic metals and aluminium (derived), 0..1 [A]. */
   mineralStress: number[];
+
+  // ---- Terrain (stage 4; derived from elevation by environment/terrain.ts) ----
+  /** Slope (degrees) and aspect (degrees clockwise from north, the direction the slope faces). */
+  slope_deg: number[];
+  aspect_deg: number[];
+  /** D8 receiver: the steepest-descent neighbour, or -1 (outlet or pit). */
+  flowTo: number[];
+  /** Upslope contributing area in cells (including the cell). */
+  flowAccum: number[];
+  /** Landform code: see LANDFORMS. */
+  landform: number[];
+  /** Water body code: 0 none, 1 stream, 2 pond (open water), 3 marsh. See WATER. */
+  water: number[];
+  /** Habitat barrier (wall, road, fence of unsuitable ground): 1 blocks establishment and dispersal. */
+  barrier: number[];
+  /** Microclimate: temperature offset from the station weather (lapse rate, aspect), degC; and relative solar radiation (1 = flat). */
+  tempOffset_C: number[];
+  radiation: number[];
+  /** Unsimulated overstory: canopy openness the cell returns to after disturbance, 0..1. */
+  canopyBase: number[];
+  /** Mean leaf-area index of tall plants (> 1 m) in the 8 neighbouring cells: side shading (m2 m-2). */
+  sideShade: number[];
+
+  // ---- Geology and soil (stage 4; environment/geology.ts) ----
+  /** Parent material code: see PARENT_MATERIALS. */
+  parentMaterial: number[];
+  soilDepth_cm: number[];
+  /** Texture: sand and clay (% of mineral fraction); silt = 100 - sand - clay. */
+  sand_pct: number[];
+  clay_pct: number[];
+  pH: number[];
+  organicMatter_pct: number[];
+  /** Plant-available nutrient indices, 0..1 relative to a fertile reference soil [A]. */
+  nitrogen: number[];
+  phosphorus: number[];
+  potassium: number[];
+  calcium: number[];
+  magnesium: number[];
+  /** Salinity as electrical conductivity of the saturation extract (dS m-1). */
+  salinity_dSm: number[];
+  /** Toxic-metal index (e.g. Ni, Cr, Co of ultramafic soils), 0..1. */
+  metals: number[];
+  /** Litter and fine fuel on the ground (gC m-2). */
+  litter_gC_m2: number[];
+
+  // ---- Hydrology (stage 4) ----
+  /** Water standing on the surface (ponds, flooded ground), mm. */
+  surfaceWater_mm: number[];
+  /** Depth to the water table (m; <= 0 means the water table is at or above the surface). */
+  waterTable_m: number[];
+  /** Consecutive days the cell has been flooded (surface water > 10 mm). */
+  floodDays: number[];
+  /** Water percolating below the rooting zone since the last soil-process step (mm), for leaching. */
+  percolation_mm: number[];
+  /** Surface runoff leaving the cell since the last soil-process step (mm), for erosion. */
+  runoff_mm: number[];
+  /** Infiltration capacity (mm d-1), derived from texture, organic matter and trampling. */
+  infiltration_mm_d: number[];
+
+  // ---- Disturbance (stage 4; ecology/disturbance.ts) ----
+  /** Grazing and trampling pressure, 0..1 (editable). */
+  grazing: number[];
+  trampling: number[];
+  /** Tick of the last fire, or -1. */
+  lastFire: number[];
+  /** Tick of the last disturbance of any kind (fire, flood, clearing, erosion, trampling kill), or -1. */
+  lastDisturbance: number[];
 }
+
+/** Water-body codes in WorldLayers.water. */
+export const WATER = { none: 0, stream: 1, pond: 2, marsh: 3 } as const;
+/** Landform codes in WorldLayers.landform. */
+export const LANDFORMS = ['flat', 'ridge', 'upper slope', 'mid slope', 'lower slope', 'valley floor', 'depression'] as const;
 
 export interface World {
   width: number;
@@ -87,6 +161,28 @@ export interface Weather {
   /** Wind direction (radians, direction the wind blows toward) and speed (m s-1). */
   windDir_rad: number;
   windSpeed_ms: number;
+  /** Remaining days of a drought spell or heat wave in progress (0 = none). */
+  droughtDaysLeft: number;
+  heatDaysLeft: number;
+}
+
+/** Observed climate of one simulated year, accumulated from daily weather (weather vs climate). */
+export interface ClimateYear {
+  year: number;
+  days: number;
+  meanTemp_C: number;
+  precip_mm: number;
+  wetDays: number;
+  frostDays: number;
+  /** Days with maximum temperature >= 30 degC. */
+  hotDays: number;
+  droughtDays: number;
+  heatWaveDays: number;
+  minTemp_C: number;
+  maxTemp_C: number;
+  /** Fires that started this year and cells burned. */
+  fires: number;
+  burnedCells: number;
 }
 
 /** A packet of genetic material: one allele-value vector per chromosome set. */
@@ -280,15 +376,30 @@ export interface CensusRecord {
   totalIndividuals: number;
   /** Population-genetics statistics by lineage id (see speciation/popgen.ts). */
   genetics?: Record<number, import('../speciation/popgen').PopGenRecord>;
+  /** Realized niche by lineage id: environment at occupied cells (see ecology/niche.ts). */
+  niches?: Record<number, import('../ecology/niche').RealizedNiche>;
 }
 
-export interface Command {
-  tick: Tick;
-  type: 'introduce';
-  templateId: TemplateId;
-  cell: CellIndex;
-  count: number;
-}
+/** Soil and terrain layers the editor can paint. */
+export type EditableLayer =
+  | 'elevation_m' | 'parentMaterial' | 'soilDepth_cm' | 'sand_pct' | 'clay_pct' | 'pH' | 'organicMatter_pct'
+  | 'nitrogen' | 'phosphorus' | 'potassium' | 'calcium' | 'magnesium' | 'salinity_dSm' | 'metals'
+  | 'canopyBase' | 'grazing' | 'trampling' | 'mycorrhiza' | 'substrate';
+
+export type DisturbanceKind = 'fire' | 'clear' | 'flood' | 'erode';
+
+/** User commands. Queued, applied at the start of the next tick and logged, so runs replay exactly. */
+export type Command =
+  | { tick: Tick; type: 'introduce'; templateId: TemplateId; cell: CellIndex; count: number }
+  | { tick: Tick; type: 'editCells'; cells: CellIndex[]; layer: EditableLayer; mode: 'set' | 'add'; value: number }
+  | { tick: Tick; type: 'setWater'; cells: CellIndex[]; water: number }
+  | { tick: Tick; type: 'setBarrier'; cells: CellIndex[]; value: 0 | 1 }
+  | { tick: Tick; type: 'paintHabitat'; cells: CellIndex[]; kind: PatchKind }
+  | { tick: Tick; type: 'disturb'; cells: CellIndex[]; kind: DisturbanceKind }
+  | { tick: Tick; type: 'setParam'; path: string; value: number | boolean };
+
+/** Distributes Omit over the Command union. */
+export type CommandInput = Command extends infer C ? (C extends Command ? Omit<C, 'tick'> : never) : never;
 
 export interface SimState {
   schemaVersion: number;
@@ -314,4 +425,6 @@ export interface SimState {
   commandQueue: Command[];
   /** Commands already applied, with the tick they took effect: part of the reproducible record. */
   commandLog: Command[];
+  /** Observed climate by simulated year (the current year is accumulating). */
+  climateLog: ClimateYear[];
 }

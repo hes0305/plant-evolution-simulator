@@ -24,7 +24,7 @@
 import type { Ctx } from '../core/context';
 import type { Individual } from '../core/types';
 import type { LifeCycleTemplate, StageDef, StagePhysiology, TransitionDef } from './types';
-import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, establishClonal, founderGenome , maturity, clonalRate } from './common';
+import { phys, shiftedDay, reproMultiplier, germinateGametophytes, moisture, establishClonal, founderGenome , maturity, clonalRate, cellTemp } from './common';
 import { createIndividual, daysInStage, kill, setStage, freeSlots } from '../organisms/individual';
 import { sexAllele, mitoticCopy } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -208,7 +208,7 @@ export function bryophyteTemplate(o: BryoOptions): LifeCycleTemplate {
       const tp = ctx.tp(o.id);
       const L = ctx.state.world.layers;
       const wet = L.film[cohort.cell] > 0.15 || moisture(ctx, cohort.cell) > 0.55;
-      if (!wet || ctx.state.weather.tmean_C < 4) return;
+      if (!wet || cellTemp(ctx, cohort.cell) < 4) return;
       const room = tp.maxPerCell - countGametophytes(ctx, cohort.cell, o.id);
       if (room <= 0) return;
       if (cohort.kind === 'spore') {

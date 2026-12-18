@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.4.0 — stage 4: environment and niches (2026-12-18)
+
+* Terrain: fractal elevation with tilt and optional valley; slope, aspect, D8 flow routing,
+  contributing area, landform classes; ponds with marsh fringes and streams; static microclimate
+  (lapse rate, slope and aspect radiation and temperature).
+* Geology and soils: 8 parent materials in bands, patches or uniform layouts; soil depth, texture,
+  pH, organic matter, N, P, K, Ca, Mg, salinity, toxic metals and litter per cell; derived water
+  capacity, infiltration and fertility; slow processes every 30 days (weathering, soil formation,
+  leaching, pH change, decomposition and mineralization, erosion and deposition), accelerated 10×
+  by default (editable).
+* Hydrology: routed daily water balance with interception, infiltration and saturation excess,
+  run-on, interflow, percolation, groundwater seepage, ponding and flood days. The free-water film
+  stays a separate variable from soil moisture.
+* Climate vs weather: rainfall seasonality, temperature and rainfall trends, drought spells and heat
+  waves (own random stream), prevailing wind; expected monthly normals and a per-year observed
+  climate record.
+* Light: side shading by tall neighbours, canopy openness that recovers over about 8 years.
+* Disturbance phase: fire (ignition, spread by fuel, dryness and wind, survival by stage and size,
+  ash nutrients, canopy opening), grazing (palatability from defense), trampling; user fire, flood,
+  erosion and clearing.
+* Niches: performance = product of light, temperature, water, nutrient, pH, salinity, metal, flood
+  and heat factors. Six new heritable traits and QTLs (pH optimum and breadth, shade, flood, heat,
+  metal tolerance), each with a cost. Template niche centres are editable parameters. Realized
+  niches recorded at each census.
+* Editing: World tab with brush tools for soil and terrain layers, water bodies, barriers, habitat
+  corridors and disturbances; climate and parameter editing (clamped to plausible ranges); 8
+  presets. All edits are logged commands and replay exactly. Barriers block establishment,
+  dispersal and fire.
+* UI: 31 map layers with hillshaded elevation; Inspector shows terrain, soils, water and a
+  per-individual performance breakdown; Genetics tab shows realized niches.
+* Fix: climate normals now include the wet-day, drought and heat-wave temperature effects, so they
+  match the simulated weather.
+* Schema 2 (saves from 0.3.0 are refused with a message). 16 random streams. 91 loci per set.
+* Tests: 122 (28 new in `tests/environment.test.ts`).
+
 ## 0.3.0 — stage 3: genetics, development and resource economy (2026-12-18)
 
 * Genome: 6 linked chromosomes (580 cM), 85 loci per set — 27 pleiotropic QTLs with dominance

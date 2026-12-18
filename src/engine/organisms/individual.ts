@@ -183,6 +183,9 @@ export function kill(ctx: Ctx, ind: Individual, cause: string): void {
   const cc = ctx.counts.get(ind.cell);
   if (cc && slot !== 'none') cc[slot] = Math.max(0, cc[slot] - 1);
   pushHistory(ind, ctx.state.tick, `died: ${cause}`);
+  // Dead tissue becomes litter (fuel and future soil organic matter).
+  const world = ctx.state.world;
+  if (ind.size.biomass_gC > 0) world.layers.litter_gC_m2[ind.cell] = (Math.round((world.layers.litter_gC_m2[ind.cell] + ind.size.biomass_gC / (world.cellSize_m ** 2)) * 1e4) / 1e4 || 0);
   count(ctx.state, `death:${ind.templateId}:${cause}`);
   if (ind.hostId !== null) {
     const host = ctx.byId.get(ind.hostId);
@@ -201,6 +204,9 @@ export function daysInStage(ctx: Ctx, ind: Individual): number {
 export function freeSlots(ctx: Ctx, cell: number, slot: 'small' | 'large' | 'seed'): number {
   const p = ctx.state.params;
   const cap = slot === 'small' ? p.maxGametophytesPerCell : slot === 'large' ? p.maxSporophytesPerCell : p.maxSeedsPerCell;
+  const L = ctx.state.world.layers;
+  // Barriers and open water (ponds, stream channels) offer no establishment sites.
+  if (L.barrier[cell] === 1 || L.water[cell] === 1 || L.water[cell] === 2) return 0;
   const used = ctx.counts.get(cell)?.[slot] ?? 0;
   const total = ctx.state.individuals.length + ctx.births.length;
   if (total >= p.maxIndividuals) return 0;

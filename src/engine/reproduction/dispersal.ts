@@ -6,12 +6,21 @@
  * outside the world are lost. Packets landing in the same cell are merged.
  */
 import type { Ctx } from '../core/context';
-import type { PropaguleCohort } from '../core/types';
+import type { PropaguleCohort, World } from '../core/types';
 import { count } from '../core/events';
 import { stageDef } from '../organisms/individual';
 import { cellXY, inBounds } from '../environment/world';
 
 const PACKETS = 24;
+
+let barrierCache: { arr: number[]; tick: number; value: boolean } | null = null;
+/** True if any cell is a barrier (computed once per tick). */
+function hasBarriers(w: World, tick: number): boolean {
+  if (!barrierCache || barrierCache.arr !== w.layers.barrier || barrierCache.tick !== tick) {
+    barrierCache = { arr: w.layers.barrier, tick, value: w.layers.barrier.includes(1) };
+  }
+  return barrierCache.value;
+}
 
 export function sampleDestination(ctx: Ctx, fromCell: number, kernelMean_m: number, windBiased: boolean): number | null {
   const rng = ctx.rng('dispersal');
@@ -23,6 +32,15 @@ export function sampleDestination(ctx: Ctx, fromCell: number, kernelMean_m: numb
   const x = Math.floor(x0 + 0.5 + d * Math.cos(angle));
   const y = Math.floor(y0 + 0.5 + d * Math.sin(angle));
   if (!inBounds(w, x, y)) return null;
+  // Barriers stop propagules whose straight path crosses them (checked in half-cell steps).
+  if (d >= 1 && hasBarriers(w, ctx.state.tick)) {
+    const steps = Math.ceil(d * 2);
+    for (let i = 1; i <= steps; i++) {
+      const px = Math.floor(x0 + 0.5 + (d * i / steps) * Math.cos(angle));
+      const py = Math.floor(y0 + 0.5 + (d * i / steps) * Math.sin(angle));
+      if (inBounds(w, px, py) && w.layers.barrier[py * w.width + px] === 1) { count(ctx.state, 'dispersalBlockedByBarrier'); return null; }
+    }
+  }
   return y * w.width + x;
 }
 

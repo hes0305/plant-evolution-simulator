@@ -12,7 +12,7 @@
  * one seed per ovule; self-compatible (the perennial herb template carries gametophytic SI).
  */
 import type { LifeCycleTemplate } from './types';
-import { phys, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor } from './common';
+import { phys, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor, cellTemp } from './common';
 import { seedPlantTemplate } from './seedPlant';
 import { createIndividual, daysInStage, kill, setStage, freeSlots } from '../organisms/individual';
 import { initiateOvules, animalPollination, autonomousSelfing, fertilizeOvules, matureSeeds } from '../reproduction/seedPlants';
@@ -112,9 +112,9 @@ export const annualHerb: LifeCycleTemplate = {
     const w = ctx.state.weather;
     const d = ctx.cal.dayOfYear;
     if (ind.stage === 'seed') {
-      if (w.tmean_C < 5) ind.reproduction.chillDays++;
+      if (cellTemp(ctx, ind.cell) < 5) ind.reproduction.chillDays++;
       if (ind.reproduction.chillDays >= chillNeed(ind, tp.chillDaysRequired) && d >= tp.germinationFirstDay && d < tp.germinationLastDay
-        && w.tmean_C > 8 && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > 0.35 && freeSlots(ctx, ind.cell, 'large') > 0 && germinates(ctx, ind)) {
+        && cellTemp(ctx, ind.cell) > 8 && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > 0.35 && freeSlots(ctx, ind.cell, 'large') > 0 && germinates(ctx, ind)) {
         ind.resources.carbon_gC = Math.max(0, ind.resources.carbon_gC);
         ind.size.biomass_gC = 0.01;
         setStage(ctx, ind, 'seedling', 'germinate');

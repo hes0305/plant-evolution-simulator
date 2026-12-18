@@ -1,8 +1,10 @@
 /**
  * Census: counts of living individuals by template and stage, and of propagule units by kind.
- * Each census also records population-genetics statistics per lineage (speciation/popgen.ts).
+ * Each census also records population-genetics statistics per lineage (speciation/popgen.ts) and
+ * each lineage's realized niche (ecology/niche.ts).
  */
 import { popGenStats } from '../speciation/popgen';
+import { realizedNiches } from './niche';
 import type { Ctx } from '../core/context';
 import type { CensusRecord, SimState } from '../core/types';
 
@@ -26,6 +28,7 @@ export function censusPhase(ctx: Ctx): void {
   const rec = takeCensus(s);
   const last = s.census[s.census.length - 1];
   rec.genetics = popGenStats(s, s.census.map((c) => c.genetics ?? {}), last ? last.tick : -1);
+  rec.niches = realizedNiches(s);
   s.census.push(rec);
   const over = s.census.length - s.params.censusLength;
   if (over > 0) s.census.splice(0, over);

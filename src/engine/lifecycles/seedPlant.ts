@@ -21,7 +21,7 @@
  */
 import type { Clade, Individual, TemplateId } from '../core/types';
 import type { Glyph, LifeCycleTemplate, StageDef, StagePhysiology, TransitionDef } from './types';
-import { shiftedDay, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor } from './common';
+import { shiftedDay, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor, cellTemp } from './common';
 import { createIndividual, daysInStage, setStage, freeSlots, ageDays } from '../organisms/individual';
 import { yCount } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -157,8 +157,8 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
     develop(ctx, ind) {
       const tp = ctx.tp(o.id);
       if (ind.stage === 'seed') {
-        if (ctx.state.weather.tmean_C < 5) ind.reproduction.chillDays++;
-        if (ind.reproduction.chillDays >= chillNeed(ind, tp.chillDaysRequired) && ctx.cal.dayOfYear < tp.germinationLastDay && ctx.state.weather.tmean_C > 6
+        if (cellTemp(ctx, ind.cell) < 5) ind.reproduction.chillDays++;
+        if (ind.reproduction.chillDays >= chillNeed(ind, tp.chillDaysRequired) && ctx.cal.dayOfYear < tp.germinationLastDay && cellTemp(ctx, ind.cell) > 6
           && isSoil(ctx, ind.cell) && moisture(ctx, ind.cell) > tp.germinationMinMoisture && freeSlots(ctx, ind.cell, 'large') > 0 && germinates(ctx, ind)) {
           const reserve = Math.max(ind.resources.carbon_gC, 0);
           ind.resources.carbon_gC = reserve;

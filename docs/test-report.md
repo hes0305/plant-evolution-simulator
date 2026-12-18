@@ -1,4 +1,4 @@
-# Test report — stage 3: genetics, development and resource economy (simulator 0.3.0)
+# Test report — stage 4: environment and niches (simulator 0.4.0)
 
 Date: 2026-12-18. Environment: Linux, Node.js 22.23, npm 10.9, Chrome (headless) for the browser
 check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.1.
@@ -8,10 +8,47 @@ check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` (`tsc -b`) | No errors. |
-| `npm test` | **94 passed, 0 failed**, 9 files, about 83 s. |
-| `npm run build` | Built `dist/` (JS 374 kB, 115 kB gzipped). |
-| `npm run preview` + headless Chrome script | App loads with no console errors; all controls work (below). |
+| `npm test` | **122 passed, 0 failed**, 10 files, about 90 s. |
+| `npm run build` | Built `dist/` (JS 435 kB, 135 kB gzipped). |
+| `npm run preview` + three headless Chrome scripts (desktop; phone viewport 412 × 900 with touch; Inspector performance check) | No console errors; details below. |
 | `YEARS=10 npm run demo` | See the demonstration run below. |
+
+## Stage 4 tests (`tests/environment.test.ts`, 28 tests)
+
+| Area | Test | Checks |
+| --- | --- | --- |
+| Terrain | South-falling plane | slope = atan(0.5) to 0.1°, aspect 180°, D8 receiver is the cell to the south, bottom-row accumulation = column height; equator-facing radiation > 1.3 |
+| Terrain | North-facing plane, east–west ramp | radiation < 0.7 on the north-facing slope; higher cells cooler (lapse rate) |
+| Terrain | Closed bowl | centre has no receiver, is classed a depression, and collects the whole map |
+| Terrain | Default world heterogeneity | ≥ 2 parent materials, ≥ 4 landforms, ≥ 3 pH classes, a pond |
+| Hydrology | Runoff routing | after 60 mm on a slope with low infiltration, the foot is wetter than the crest and the crest produced runoff |
+| Hydrology | Ponding | 80 mm on a saturated bowl ponds > 10 mm in the centre, flood day 1, film = 1 |
+| Hydrology | Soil moisture vs film | moist soil on a dry, dewless day has no film |
+| Hydrology | Interception | a closed canopy lets less of 3 mm rain reach the soil than an open one |
+| Soils | Leaching | 60 steps of heavy percolation: granite pH < 5.6, limestone pH > 7, granite Ca lower |
+| Soils | Erosion | soil leaves a bare steep cell and arrives at its receiver |
+| Soils | Litter | decomposition lowers litter, raises organic matter and N |
+| Soils | Texture, Ca:Mg | clay loam holds more water than sand; low Ca:Mg lowers fertility |
+| Climate | Normals | 5 years of weather: mean temperature within 0.5 °C of the normals, wet days within 15% |
+| Climate | Trend | +2 °C per decade gives +10 °C after 50 years; daily weather still varies |
+| Climate | Seasonality −0.7 | summer wet days < 60% of winter wet days |
+| Climate | Extremes | 2 droughts per year give > 10 drought days a year; heat waves occur |
+| Climate | Record | 400 days give 2 yearly records, the first with 365 days and rain |
+| Niches | pH curve | factor 1 at the optimum, < 0.5 two units away; the generalist allele costs at the optimum and gains far from it |
+| Niches | Flood | water fern factor > 0.95 when waterlogged, conifer < 0.4; the flood-tolerance allele helps |
+| Niches | Grazing | five days of grazing remove less biomass from well-defended herbs (the real disturbance phase) |
+| Disturbance | Fire | > 20 cells burn, canopy opens (> 0.85), P rises, fewer living non-seed plants, and burned cells are recolonized within a year |
+| Disturbance | Erosion | only the edited cell loses soil |
+| Editing | Pause-time edits | applying edits at once and queueing them for the next tick give the same state hash 40 days later |
+| Editing | Replay | replaying a run from its seed and command log reproduces its state hash |
+| Editing | Clamping | a mistyped mean temperature of 1410 °C is clamped to 40 °C |
+| Editing | Barrier | a two-cell-wide wall across the map: no plants on it, none east of it after 2 years, plants remain west |
+| Presets | All 8 build and run | founders placed and alive after 30 days |
+| Presets | Contrast | serpentine has more metals and the coast more salinity than the temperate default |
+
+A test also found a real error, now fixed: the expected monthly temperature normals ignored the
+1.5 °C cooling on wet days and the drought and heat-wave effects, so they were about 0.85 °C warmer
+than the weather the model produced.
 
 ## Stage 3 tests (`tests/genome.test.ts`, 22 tests)
 
@@ -87,57 +124,60 @@ phase-specific gene expression.
 
 ## Browser check (built app, headless Chrome)
 
-Script: load the page, Step 1 day, Advance season, Advance year, Resume for 2 s, Pause, open Life
-cycles, click a map cell and an individual in the Inspector, open the Genetics tab, switch the map to
-the nutrient layer, Save in browser, Reset, Load.
+Desktop script (stage 1 to 3 checks, still passing): Step 1 day, Advance season, Advance year,
+Resume and Pause, Genetics tab, Save in browser, Reset, Load. Clock and save/load results as before;
+14.9 ms per tick at tick 395; no console errors.
+
+Phone script (412 × 900 viewport, touch, stage 4):
 
 | Check | Observed |
 | --- | --- |
-| Initial clock | Year 1 · Spring · day 1 |
-| Step 1 day | Tick 1, paused |
-| Advance season | Stopped at Year 1 · Summer · day 1 |
-| Advance year | Stopped at Year 2 · Spring · day 1 |
-| Resume 2 s at 15 d/s, then Pause | Tick 395; clock unchanged after pause |
-| Speed | 14.6 ms per tick at tick 395 (14 lineages) |
-| Genetics tab | Table of 14 lineages with He, Ho, F_IS, F_ST, Nm, alleles per locus, Ne; three time-series charts; trait table by domain; correlation matrix |
-| Nutrient map layer | Renders |
-| Life cycles tab | 14 templates grouped under five clade headings, stage counts and banks shown |
-| Save in browser → Reset → Load | Restored tick 395, seed demo-1 |
+| Map layer menu | 31 layers |
+| Soil and terrain tool, pH 4, drag across the map | "Soil pH set to 4" events; the pH layer shows the painted strip |
+| Barrier tool | "Barrier built on 9 cell(s)" |
+| Disturb, fire | "Fire burned 31 cell(s)" (one fire from the whole brush) |
+| Climate edit | value applied and logged |
+| Preset "Montane slope", Build world | rebuilt from seed demo-1; elevation layer hillshaded |
+| Header | not sticky on narrow screens, so it no longer covers the map |
 | Console errors | None |
 
-Cross-platform determinism was compared between Node and Chrome in stage 1; in stages 2 and 3 it is
-covered by the same-seed and save/load reproducibility tests in Node only.
+Inspector script (desktop): after one season, clicking cells until an individual is selected shows
+the performance table (light 0.55, temperature 0.79, water 1.00, nutrients 0.66, pH 0.83,
+salinity 0.94, metals 0.98, flood 0.67, heat 1.00, overall 0.15 for a sporophyte in a wet cell).
 
-## Demonstration run (`YEARS=10 npm run demo`, seed demo-1, default 14-lineage world)
+## Demonstration run (`YEARS=10 npm run demo`, seed demo-1, default 14-lineage world, stage 4 terrain)
 
-| Lineage | Zygotes in 10 years | Max lineage generation | Mean generation time | He | F_IS | Alleles/locus |
+| Lineage | Zygotes in 10 years | Max lineage generation | Mean generation time | N at year 10 census | He | F_IS |
 | --- | --- | --- | --- | --- | --- | --- |
-| Moss | 3,736 | 4 | 1,885 d | 0.92 | 0.14 | 16.1 |
-| Liverwort | 1,223 | 4 | 1,641 d | 0.91 | n/a (no sporophytes at census) | 15.5 |
-| Hornwort | 1,776 | 6 | 878 d | 0.86 | 1.00 (selfed sporophytes) | 12.3 |
-| Clubmoss | 9,397 | 2 | 2,172 d | 0.86 | 0.69 | 14.3 |
-| Spikemoss | 2,896 | 4 | 1,000 d | 0.90 | 0.29 | 15.5 |
-| Fern | 1,651 | 3 | 1,611 d | 0.87 | 0.79 | 12.5 |
-| Water fern | 2,434 | 3 | 1,499 d | 0.88 | 0.23 | 12.8 |
-| Conifer | 936 | 2 | 3,165 d | 0.86 | 0.44 | 10.9 |
-| Cycad | 532 | 1 | not yet measured | 0.88 | −0.03 | 10.6 |
-| Ginkgo | 711 | 2 | 2,513 d | 0.89 | −0.03 | 11.5 |
-| Ephedra | 831 | 1 | not yet measured | 0.84 | −0.11 | 12.6 |
-| Annual herb | 5,462 | 8 | 456 d | not sampled (all seeds at the year-10 census) | | |
-| Perennial herb | 9,070 | 5 | 1,360 d | 0.81 | 0.01 | 11.4 |
-| Wind shrub | 2,602 | 3 | 2,414 d | 0.89 | −0.04 | 11.5 |
+| Moss | 3,410 | 5 | 1,859 d | 3,400 | 0.91 | 0.20 |
+| Liverwort | 1,169 | 4 | 1,813 d | 2,043 | 0.87 | n/a |
+| Hornwort | 2,479 | 7 | 969 d | 265 | 0.87 | 1.00 (selfed) |
+| Clubmoss | 13,471 | 2 | 2,356 d | 2,001 | 0.86 | 0.65 |
+| Spikemoss | 3,441 | 3 | 1,385 d | 242 | 0.91 | 0.18 |
+| Fern | 1,260 | 3 | 1,954 d | 34 | 0.75 | 0.92 |
+| Water fern | 1,859 | 4 | 1,691 d | 859 | 0.82 | 0.20 |
+| Conifer | 763 | 1 | not yet measured | 46 | 0.88 | 0.33 |
+| Cycad | 517 | 1 | not yet measured | 18 | 0.89 | −0.07 |
+| Ginkgo | 976 | 2 | 2,399 d | 103 | 0.88 | −0.08 |
+| Ephedra | 562 | 1 | not yet measured | 33 | 0.89 | −0.04 |
+| Annual herb | 1,670 | 10 | 386 d | all seeds at census | | |
+| Perennial herb | 6,221 | 5 | 1,439 d | 552 | 0.89 | 0.07 |
+| Wind shrub | 1,348 | 2 | 2,513 d | 37 | 0.87 | −0.09 |
 
-No lineage went extinct; the 12,000-individual cap was reached in year 6. The genetic statistics
-follow the mating systems as expected without being imposed: lineages that can self (homosporous
-fern and clubmoss gametophytes, monoicous hornwort, self-compatible conifer) have high F_IS; the
-self-incompatible perennial herb, the dioecious cycad, Ginkgo, Ephedra and shrub, and the
-dioicous liverwort and heterosporous spikemoss and water fern sit near zero or moderate. Founders
-start with about 16 alleles per marker; the seed plants, founded with fewer individuals, have lost
-more (founder effect and drift). F_ST is low (≤ 0.08) because 10 years is short relative to gene
-flow across a 48 × 32 m world. Run time 201 s for 3,650 ticks under Vitest (about 55 ms per tick on
-average). Final state hash `3724a29f59697b92`.
+No lineage went extinct in 10 years; 11,990 individuals at year 10 (near the 12,000 cap). Compared
+with stage 3 on the same seed, zygote counts shifted with the new environment: clubmoss rose
+(9,397 to 13,471) while the annual herb (5,462 to 1,670), perennial herb (9,070 to 6,221) and fern
+(1,651 to 1,260) fell. The terrestrial fern is down to 34 free-living individuals with high
+selfing (F_IS 0.92) and lower He (0.75), as expected for drift in a shrinking population; whether
+it recovers or goes extinct in longer runs is not yet checked. The mating-system signal in F_IS is
+unchanged in direction. Run time 209 s for 3,650 ticks (about 57 ms per tick on average).
+Final state hash `01ba97b09ec220ce`.
+
+Preset runs (2 years each, seed varies, in Node): montane, serpentine, coastal, tropical and divided
+keep most lineages; Mediterranean scrub is poor for seed plants (spring germination meets the summer
+drought) and boreal loses the hornwort and annual herb. See known-limitations.md.
 
 ## Not tested yet
 
 Rendering output is checked by screenshots only. UI components have no automated component tests.
-Runs beyond 10 years and other seeds were not checked for population stability in stage 3. Response to selection (e.g. drought selecting for water-use alleles) is not yet demonstrated by a controlled experiment; that belongs with the laboratory tools. Node versus browser determinism was not re-checked in stage 2.
+Runs beyond 10 years and other seeds were not checked for population stability. Long-term soil change and niche shifts under selection are not yet demonstrated by a controlled experiment (planned with the laboratory tools). Response to selection (e.g. drought selecting for water-use alleles) is not yet demonstrated by a controlled experiment; that belongs with the laboratory tools. Node versus browser determinism was not re-checked in stage 2.

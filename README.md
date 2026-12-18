@@ -1,15 +1,20 @@
-# Plant Evolution Simulator — stage 3: genetics, development and resource economy
+# Plant Evolution Simulator — stage 4: environment and niches
 
 An individual-based, spatially explicit plant life-cycle simulator that runs in a modern browser,
 with no server, account or API key. Stage 1 of the roadmap in the design spec
 ("Plant evolution simulator: biological and technical design") built the scaffold, the
 deterministic engine, the world and clock, the playable controls and save/load. Stage 2 added
 lineage-specific life cycles: 14 test organisms across bryophytes, lycophytes, ferns, gymnosperms
-and angiosperms, each with its own declared stages, ploidy and reproductive biology. Stage 3 (this
-version, 0.3.0) adds a linked genome with dominance, pleiotropy and epistasis expressed according to
-each life-cycle phase, a small inherited gene-regulatory network that drives development, a
-carbon, water and mineral-nutrient resource economy with trade-offs, and population-genetics
-statistics (see docs/biological-model.md §3, §5 and §9).
+and angiosperms, each with its own declared stages, ploidy and reproductive biology. Stage 3 added
+a linked genome expressed according to each life-cycle phase, a small inherited gene-regulatory
+network, a carbon, water and nutrient economy with trade-offs, and population-genetics statistics.
+Stage 4 (this version, 0.4.0) adds the environment: terrain with slope, aspect, drainage and
+landforms; streams, ponds and marshes; geology and soil chemistry that change over time; a routed
+daily water balance with flooding; climate (long-term statistics, trends, droughts, heat waves)
+kept separate from daily weather; canopy light; fire, grazing, trampling, flooding and erosion;
+and heritable tolerance curves so each individual's performance comes from many factors (see
+docs/biological-model.md §4). The World tab lets you inspect and edit every layer, and eight
+presets build contrasting landscapes.
 
 ## Run it locally
 
@@ -25,7 +30,7 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs all unit tests once (about 90 s). |
+| `npm test` | Runs all 122 unit tests once (about 90 s). |
 | `npm run typecheck` | TypeScript type check of the app and tests. |
 | `npm run build` | Type-checks, then builds a static site into `dist/`. |
 | `npm run preview` | Serves the built `dist/` at http://localhost:4173. |
@@ -54,8 +59,31 @@ offline once loaded.
 * **Save / load** exports or imports an experiment as JSON, or saves it in this browser (IndexedDB).
 * **Model** shows the update pipeline in order, the biological notes with evidence tags, and every
   parameter value in use.
-* Map layers: habitat patches and substrate, soil moisture, today's surface water film, ground-level
-  light, soil nutrients, mineral stress, mycorrhizal fungus, elevation.
+* **World** (stage 4) is the environment editor:
+  * **Tools**: Inspect; Soil and terrain (pick a layer such as pH, elevation, parent material,
+    texture, N, P, K, Ca, Mg, salinity, metals, overstory openness, grazing or trampling, then set
+    or add a value); Water (stream, pond, marsh, dry ground); Barrier (build or remove); Habitat
+    corridor (paint meadow, woodland, rock or wet hollow); Disturb (fire, flood, erosion, clearing).
+    Click or drag on the map to paint; the brush radius is 0 to 4 cells. On a phone, painting
+    takes over touch on the map while a painting tool is selected.
+  * **Climate**: edit mean temperature, seasonal amplitude, rainfall amount and seasonality, trends
+    per decade, droughts, heat waves, lapse rate and wind; see the expected monthly normals beside
+    the observed record for each simulated year.
+  * **Presets**: temperate valley, montane slope, Mediterranean scrub, boreal peatland, serpentine
+    and limestone mosaic, coastal salt marsh, tropical wet lowland, divided landscape. Pick one and
+    press Build world; everything stays editable afterwards.
+  * Every edit is logged with its day, so a saved experiment replays exactly.
+* **Model** also lets you edit any climate, global or lineage parameter (niche centres included).
+* The Inspector shows terrain, microclimate, water body, geology and soil chemistry, and for a
+  selected individual its performance factors (light, temperature, water, nutrients, pH,
+  salinity, metals, flood, heat) as bars.
+* The Genetics tab shows each lineage's realized niche (where it actually lives) and its mean niche
+  traits, so niche shifts can be followed.
+* Map layers (31): habitat; terrain (elevation with hillshade, slope, aspect, landform, water
+  bodies); water (soil moisture, water film, water-table depth); light at ground; microclimate
+  (temperature offset, radiation); geology and soil (parent material, depth, sand, pH, organic
+  matter, N, P, Ca, salinity, metals, fertility, available nutrients, mineral stress, litter);
+  biotic and disturbance (mycorrhiza, grazing, trampling, last fire, last disturbance).
 
 ## Folder structure
 
@@ -63,11 +91,11 @@ offline once loaded.
 src/
   engine/              simulation engine (plain TypeScript, no React or DOM)
     core/              types, params, seeded RNG, calendar, pipeline, context, events, hash
-    environment/       world grid and patches, weather generator, hydrology and water film
+    environment/       world construction, terrain, geology and soils, climate and weather, hydrology, editing, presets
     organisms/         individual creation, stage changes, deaths
     lifecycles/        clade modules and template factories + shared helpers and registry
     genetics/          genetic architecture (loci, traits), genome (meiosis, syngamy, mutation, expression), regulatory network
-    ecology/           physiology and resource economy, development (GRN signals, allocation), mortality, census
+    ecology/           physiology and resource economy, niche tolerance curves, disturbance, development, mortality, census
     reproduction/      water-film fertilization, seed-plant pollination and seeds, propagules, dispersal, recruitment
     speciation/        lineage records, generation accounting, population genetics (speciation proper is Prompt 8)
   rendering/           canvas renderer (reads state, never writes it)
