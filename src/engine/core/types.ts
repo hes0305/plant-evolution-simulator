@@ -1,0 +1,278 @@
+/**
+ * Core data types for the simulation state. Everything here is plain, JSON-serializable data:
+ * a save is this state plus its seed, version and parameters, and identical inputs replay to an
+ * identical state (checked by stateHash in tests).
+ */
+import type { RngStreamState } from './rng';
+
+export type Id = number;
+export type Tick = number;
+export type CellIndex = number;
+
+export type Phase = 'gametophyte' | 'sporophyte';
+export type Clade = 'bryophyte' | 'lycophyte' | 'fern' | 'gymnosperm' | 'angiosperm';
+export type TemplateId = 'moss' | 'selaginella' | 'fern' | 'conifer' | 'annualHerb';
+
+/** Substrate codes stored per cell. */
+export const SUBSTRATE = { soil: 0, rock: 1 } as const;
+export type SubstrateCode = (typeof SUBSTRATE)[keyof typeof SUBSTRATE];
+
+export type PatchKind = 'meadow' | 'woodland' | 'rockOutcrop' | 'wetHollow';
+
+export interface Patch {
+  id: number;
+  kind: PatchKind;
+  /** Seed point of the Voronoi tessellation, in cell coordinates. */
+  x: number;
+  y: number;
+}
+
+/** Per-cell world layers. Arrays are indexed by cell index = y * width + x. */
+export interface WorldLayers {
+  patchId: number[];
+  substrate: SubstrateCode[];
+  elevation_m: number[];
+  /** Static topographic wetness, 0..1 (moisture gradient plus wet hollows). */
+  wetness: number[];
+  /** Fraction of above-canopy light reaching the top of the simulated plant layer, 0..1. */
+  canopyOpenness: number[];
+  /** Water-holding capacity of the rooting zone (mm). */
+  whc_mm: number[];
+  /** Soil water (mm), 0..whc_mm. */
+  soilWater_mm: number[];
+  /** Surface free-water film index, 0..1. Separate from soil moisture. */
+  film: number[];
+  /** Hours the film lasted today (h). */
+  filmHours: number[];
+  /** Summed leaf area of living plants in the cell (m2). Recomputed daily in the light phase. */
+  leafArea_m2: number[];
+  /** Pollinator activity index 0..1 (field, not agents). */
+  pollinators: number[];
+}
+
+export interface World {
+  width: number;
+  height: number;
+  cellSize_m: number;
+  latitude_deg: number;
+  patches: Patch[];
+  layers: WorldLayers;
+}
+
+export interface Weather {
+  wet: boolean;
+  precip_mm: number;
+  tmin_C: number;
+  tmax_C: number;
+  tmean_C: number;
+  /** Day-to-day temperature anomaly carried between days (AR(1)), degC. */
+  anomaly_C: number;
+  rh_pct: number;
+  dew: boolean;
+  dayLength_h: number;
+  /** Photosynthetically active radiation above any canopy (mol m-2 d-1). */
+  par_mol: number;
+  /** Wind direction (radians, direction the wind blows toward) and speed (m s-1). */
+  windDir_rad: number;
+  windSpeed_ms: number;
+}
+
+/** A packet of genetic material: one allele-value vector per chromosome set. */
+export interface Genome {
+  /** sets.length === ploidy of the carrier. */
+  sets: number[][];
+}
+
+export interface ResourcePools {
+  /** Labile carbon available for growth, respiration and reproduction (gC). */
+  carbon_gC: number;
+}
+
+export interface Size {
+  biomass_gC: number;
+  height_m: number;
+  leafArea_m2: number;
+}
+
+export interface Health {
+  /** Accumulated stress 0..1; raises mortality hazard. */
+  stress: number;
+  /** Physiologically inactive (desiccated or dormant). */
+  dormant: boolean;
+  /** Consecutive days without hydration (desiccation tolerance accounting). */
+  dryDays: number;
+}
+
+export type Sex = 'female' | 'male' | 'bisexual' | 'none';
+
+/** Seed-plant ovule: the female gametophyte is stored here, never as a free agent. */
+export interface Ovule {
+  femaleGametophyte: Genome;
+  initiatedTick: Tick;
+  pollinatedTick: Tick | null;
+  /** Haploid genome of the pollen grain that won the ovule (realized at pollination). */
+  pollenGenome: Genome | null;
+  pollenParentId: Id | null;
+  selfed: boolean;
+  fertilizedTick: Tick | null;
+  embryo: Genome | null;
+  /** Ploidy of the nutritive tissue (endosperm 3 in angiosperms; female gametophyte 1 in gymnosperms). */
+  nutritivePloidy: number | null;
+}
+
+export interface Reproduction {
+  sex: Sex;
+  /** Gametangia (bryophytes, lycophytes, ferns) mature and receptive/producing. */
+  gametangiaMature: boolean;
+  /** Sporangia, cones or flowers present this season. */
+  organsInitiated: boolean;
+  /** Tick of the last release of spores, pollen or seeds; -1 if never. */
+  lastReleaseTick: Tick;
+  /** Number of attached dependent sporophytes currently borne (gametophyte hosts). */
+  attachedCount: number;
+  ovules: Ovule[];
+  /** Seed-tissue description for individuals in the 'seed' stage. */
+  seedTissue?: { nutritive: 'endosperm' | 'femaleGametophyte'; nutritivePloidy: number };
+  /** Seeds have to experience cold before they germinate; counts chilling days (<5 degC). */
+  chillDays: number;
+  /** Male gametophytes: day of maturity reached. */
+  reproductiveEvents: number;
+}
+
+export type OriginEvent = 'founder' | 'syngamy' | 'selfing' | 'spore' | 'clonal';
+
+export interface HistoryEntry { tick: Tick; event: string }
+
+export interface Individual {
+  id: Id;
+  /** False once the individual has died; dead individuals are removed at the end of the phase. */
+  alive: boolean;
+  templateId: TemplateId;
+  lineageId: Id;
+  /** All ramets of one genet (clonal spread) share a genetId. */
+  genetId: Id;
+  phase: Phase;
+  stage: string;
+  /** Number of chromosome sets carried (always equals genome.sets.length). */
+  ploidy: number;
+  motherId: Id | null;
+  fatherId: Id | null;
+  originEvent: OriginEvent;
+  bornTick: Tick;
+  stageEnteredTick: Tick;
+  cell: CellIndex;
+  /** Position within the cell (m from the cell's top-left corner), for display and fine-scale rules. */
+  pos: [number, number];
+  /** Id of the individual this one is nutritionally attached to (bryophyte sporophyte, young fern sporophyte). */
+  hostId: Id | null;
+  genome: Genome;
+  /** Expressed trait values (genotypic layer only in this stage; plastic layers come with Prompt 4). */
+  traits: Record<string, number>;
+  resources: ResourcePools;
+  size: Size;
+  health: Health;
+  reproduction: Reproduction;
+  /** Number of syngamy events on the maternal line since the founders (lineage generation index). */
+  generationIndex: number;
+  /** Tick of the zygote that started the current sporophyte generation on the maternal line, or null for founders. */
+  lineageZygoteTick: Tick | null;
+  /** Days spent physiologically active in the current stage (development clock). */
+  activeDays: number;
+  /** Set on newly released seeds until the dispersal phase places them. */
+  dispersing: { kernelMean_m: number; windBiased: boolean } | null;
+  history: HistoryEntry[];
+}
+
+export type CohortKind = 'spore' | 'microspore' | 'megaspore' | 'pollen' | 'gemma';
+
+/**
+ * A packet of identical-origin propagules sharing a parent and release tick. Genotypes are drawn
+ * only when a unit establishes or fertilizes (lazy realization).
+ */
+export interface PropaguleCohort {
+  id: Id;
+  kind: CohortKind;
+  templateId: TemplateId;
+  lineageId: Id;
+  parentId: Id;
+  /** Genome of the parent sporophyte (meiosis is applied at realization). */
+  parentGenome: Genome;
+  parentGenerationIndex: number;
+  parentZygoteTick: Tick | null;
+  /** Ploidy of each unit (parent ploidy / 2 for spores and pollen). */
+  ploidy: number;
+  count: number;
+  releasedTick: Tick;
+  cell: CellIndex;
+  /** True until the dispersal phase has placed the cohort. */
+  pendingDispersal: boolean;
+  /** Dispersal kernel: mean distance (m) and whether the wind direction biases it. */
+  kernelMean_m: number;
+  windBiased: boolean;
+}
+
+export interface LifeEvent {
+  tick: Tick;
+  type: string;
+  message: string;
+  templateId?: TemplateId;
+  individualId?: Id;
+  level: 'info' | 'notable' | 'warning';
+}
+
+export interface LineageRecord {
+  id: Id;
+  templateId: TemplateId;
+  name: string;
+  founderTick: Tick;
+  extinctTick: Tick | null;
+  /** Zygotes formed (sexual sporophyte generations started). */
+  zygotes: number;
+  /** Sum and count of zygote-to-zygote intervals on the maternal line (d). */
+  intervalSum_d: number;
+  intervalCount: number;
+  maxGenerationIndex: number;
+}
+
+export interface CensusRecord {
+  tick: Tick;
+  /** Living individuals by template and stage. */
+  byStage: Record<string, Record<string, number>>;
+  /** Propagule units in cohorts by template and kind. */
+  propagules: Record<string, Record<string, number>>;
+  totalIndividuals: number;
+}
+
+export interface Command {
+  tick: Tick;
+  type: 'introduce';
+  templateId: TemplateId;
+  cell: CellIndex;
+  count: number;
+}
+
+export interface SimState {
+  schemaVersion: number;
+  simVersion: string;
+  seed: string;
+  scenario: import('./params').ScenarioSettings;
+  params: import('./params').SimParams;
+  /** Lineage-specific parameters per template (copied from template defaults; editable; saved). */
+  templateParams: Record<TemplateId, Record<string, number>>;
+  tick: Tick;
+  nextId: Id;
+  rng: Record<string, RngStreamState>;
+  world: World;
+  weather: Weather;
+  individuals: Individual[];
+  cohorts: PropaguleCohort[];
+  lineages: LineageRecord[];
+  events: LifeEvent[];
+  /** Cumulative counts by event type. */
+  counters: Record<string, number>;
+  census: CensusRecord[];
+  /** Commands waiting for the next tick. */
+  commandQueue: Command[];
+  /** Commands already applied, with the tick they took effect: part of the reproducible record. */
+  commandLog: Command[];
+}

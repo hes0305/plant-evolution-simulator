@@ -1,0 +1,84 @@
+/**
+ * Propagule dispersal [A]. A released cohort is split into up to `PACKETS` packets; each packet
+ * travels a distance drawn from a fat-tailed mixture (95% exponential with the kernel mean, 5%
+ * exponential with 20x the mean, standing in for the 2Dt kernel of the design spec) in a direction
+ * that is uniform, or centred on the wind direction for wind-dispersed propagules. Packets landing
+ * outside the world are lost. Packets landing in the same cell are merged.
+ */
+import type { Ctx } from '../core/context';
+import type { PropaguleCohort } from '../core/types';
+import { count } from '../core/events';
+import { stageDef } from '../organisms/individual';
+import { cellXY, inBounds } from '../environment/world';
+
+const PACKETS = 24;
+
+export function sampleDestination(ctx: Ctx, fromCell: number, kernelMean_m: number, windBiased: boolean): number | null {
+  const rng = ctx.rng('dispersal');
+  const w = ctx.state.world;
+  const longTail = rng.chance(0.05);
+  const d = rng.exponential(kernelMean_m * (longTail ? 20 : 1)) / w.cellSize_m;
+  const angle = windBiased ? ctx.state.weather.windDir_rad + rng.normal(0, 0.9) : rng.range(0, 2 * Math.PI);
+  const [x0, y0] = cellXY(w, fromCell);
+  const x = Math.floor(x0 + 0.5 + d * Math.cos(angle));
+  const y = Math.floor(y0 + 0.5 + d * Math.sin(angle));
+  if (!inBounds(w, x, y)) return null;
+  return y * w.width + x;
+}
+
+export function dispersalPhase(ctx: Ctx): void {
+  const state = ctx.state;
+  const out: PropaguleCohort[] = [];
+  for (const c of state.cohorts) {
+    if (!c.pendingDispersal) { out.push(c); continue; }
+    const packets = Math.min(PACKETS, c.count);
+    const per = Math.floor(c.count / packets);
+    let rem = c.count - per * packets;
+    const byDest = new Map<number, number>();
+    let lost = 0;
+    for (let i = 0; i < packets; i++) {
+      const units = per + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+      const dest = sampleDestination(ctx, c.cell, c.kernelMean_m, c.windBiased);
+      if (dest === null) { lost += units; continue; }
+      byDest.set(dest, (byDest.get(dest) ?? 0) + units);
+    }
+    if (lost) count(state, `dispersalLost:${c.templateId}:${c.kind}`, lost);
+    const dests = [...byDest.keys()].sort((a, b) => a - b);
+    dests.forEach((dest, i) => {
+      out.push({ ...c, id: i === 0 ? c.id : state.nextId++, cell: dest, count: byDest.get(dest)!, pendingDispersal: false });
+    });
+  }
+  state.cohorts = out;
+
+  // Seeds released this tick are individuals in the 'seed' stage.
+  for (const ind of state.individuals) {
+    if (!ind.alive || !ind.dispersing) continue;
+    const dest = sampleDestination(ctx, ind.cell, ind.dispersing.kernelMean_m, ind.dispersing.windBiased);
+    ind.dispersing = null;
+    ctx.moved = true;
+    const slot = stageDef(ctx, ind).slot;
+    if (slot === 'none') continue;
+    const old = ctx.counts.get(ind.cell); if (old) old[slot]--;
+    if (dest === null) { ind.alive = false; ctx.deaths++; count(state, `death:${ind.templateId}:dispersedOutOfWorld`); continue; }
+    const cc = ctx.counts.get(dest) ?? { small: 0, large: 0, seed: 0 };
+    if (slot === 'seed' && cc.seed >= state.params.maxSeedsPerCell) { ind.alive = false; ctx.deaths++; count(state, `death:${ind.templateId}:seedPredationOrCrowding`); continue; }
+    cc[slot]++; ctx.counts.set(dest, cc);
+    ind.cell = dest;
+  }
+
+  // Cap cohorts per cell: keep the largest.
+  const perCell = new Map<number, PropaguleCohort[]>();
+  for (const c of state.cohorts) {
+    const arr = perCell.get(c.cell) ?? [];
+    arr.push(c); perCell.set(c.cell, arr);
+  }
+  const cap = state.params.maxCohortsPerCell;
+  const drop = new Set<number>();
+  for (const arr of perCell.values()) {
+    if (arr.length <= cap) continue;
+    const sorted = arr.slice().sort((a, b) => b.count - a.count || a.id - b.id);
+    for (const c of sorted.slice(cap)) drop.add(c.id);
+  }
+  if (drop.size) state.cohorts = state.cohorts.filter((c) => !drop.has(c.id));
+}
