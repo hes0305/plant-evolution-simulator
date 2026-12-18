@@ -22,3 +22,8 @@ export { climateNormals, type MonthNormal } from './environment/climate';
 export { climateAt } from './environment/weather';
 export { NICHES, FACTOR_NAMES, type RealizedNiche } from './ecology/niche';
 export { performanceBreakdown } from './ecology/physiology';
+// Stage 5: life histories, demography, interactions, animals, ecosystem budgets, sandbox.
+export { summarizeLifeHistory, switchProbability, type LifeHistorySummary } from './ecology/lifeHistory';
+export { closure, emptyLedgerYear, N_REF_G, P_REF_G, type Closure } from './ecology/ledger';
+export { ANIMAL_SPECS, FLESHY_FRUITED } from './ecology/animals';
+export { shiftGenome, describeShift } from './ecology/sandbox';

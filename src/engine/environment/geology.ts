@@ -18,12 +18,30 @@
  *    waterlogging); part becomes soil organic matter, which mineralizes and releases N;
  *  - erosion and deposition: runoff on bare, steep ground removes soil, which is deposited
  *    downslope (D8 receiver) and on flooded ground.
+ *
+ * Stage 5 (nutrient cycling, ecology/ledger.ts): biological processes (litter decomposition,
+ * organic-matter mineralization, nitrate leaching, N deposition) run at real rates and are scaled
+ * by decomposer activity; `soilTimeAcceleration` speeds only pedogenic processes (weathering, soil
+ * formation, base-cation leaching, pH, salts, erosion), so plant uptake and nutrient return stay on
+ * the same clock. Mineralization is stoichiometric: litter (C:N 40, C:P 400) becomes soil organic
+ * matter (C:N 12, C:P 100) with 30% carbon-use efficiency, which immobilizes all litter N and some
+ * available P; decaying organic matter releases its N and P. Nitrate leaching removes a share of
+ * available N that rises with percolation; N above the pool's ceiling is lost (leaching and
+ * denitrification). The function returns the step's fluxes for the ledger.
  */
 import type { PatchKind, World } from '../core/types';
 import { SUBSTRATE, WATER } from '../core/types';
 import type { Rng } from '../core/rng';
 import type { GeologySettings, SimParams } from '../core/params';
 import { fractalNoise } from './terrain';
+import { N_REF_G, P_REF_G, OM_GC_PER_PCT, CN_SOM, CP_SOM, CP_PLANT, LITTER_TO_SOM } from '../ecology/ledger';
+
+/** Fluxes of one soil step, summed over cells (g per m2 of cell, i.e. divide by the cell count for map means). */
+export interface SoilFluxes {
+  heteroResp_gC: number; overstoryLitter_gC: number;
+  nMineralized_g: number; nLeached_g: number; nDeposition_g: number;
+  pMineralized_g: number; pWeathering_g: number; pLeached_g: number;
+}
 
 export interface ParentMaterial {
   id: string;
@@ -171,10 +189,14 @@ export function deriveSoil(world: World, cells?: Iterable<number>): void {
  * Slow soil processes over one step of `soilStep_d` days. Deterministic (no random draws).
  * `meanTemp_C` and `meanMoist` describe the step's conditions.
  */
-export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): void {
+export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): SoilFluxes {
   const L = world.layers;
   const n = L.elevation_m.length;
   const years = (p.soilStep_d / 365) * p.soilTimeAcceleration;
+  const realYears = p.soilStep_d / 365;
+  const decomp = p.interactions?.decomposers ?? 1;
+  const dep = (p.nDeposition_gN_m2_yr ?? 0) * realYears / N_REF_G;
+  const fx: SoilFluxes = { heteroResp_gC: 0, overstoryLitter_gC: 0, nMineralized_g: 0, nLeached_g: 0, nDeposition_g: 0, pMineralized_g: 0, pWeathering_g: 0, pLeached_g: 0 };
   const tF = Math.max(0, Math.min(2, Math.pow(2, (meanTemp_C - 10) / 10)));
   const depositDepth = new Array(n).fill(0);
   const depositNut = new Array(n).fill(0);
@@ -189,7 +211,9 @@ export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): v
     L.potassium[c] += wk * (pm.k - L.potassium[c]);
     L.calcium[c] += wk * (pm.ca - L.calcium[c]);
     L.magnesium[c] += wk * (pm.mg - L.magnesium[c]);
-    L.phosphorus[c] += 0.5 * wk * (pm.p + 0.2 - L.phosphorus[c]);
+    const pW = 0.5 * wk * (pm.p + 0.2 - L.phosphorus[c]);
+    L.phosphorus[c] += pW;
+    if (pW > 0) fx.pWeathering_g += pW * P_REF_G; else fx.pLeached_g -= pW * P_REF_G; // occlusion toward the parent-material level
     L.metals[c] += 0.5 * wk * (pm.metals - L.metals[c]);
     if (!rock) L.soilDepth_cm[c] += 0.02 * pm.weathering * tF * years; // ~0.2 mm/yr soil formation
     // Leaching by percolating water (per 100 mm): cations, N and salts; carbonate buffering slows it.
@@ -198,7 +222,12 @@ export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): v
     L.calcium[c] -= leach * L.calcium[c];
     L.magnesium[c] -= leach * L.magnesium[c];
     L.potassium[c] -= 0.7 * leach * L.potassium[c];
-    L.nitrogen[c] -= 0.5 * leach * L.nitrogen[c];
+    // Nitrate leaching (real time): share of available N rising with percolation.
+    const nLeach = L.nitrogen[c] * Math.min(0.5, 0.5 * perc / (perc + 400));
+    L.nitrogen[c] -= nLeach;
+    fx.nLeached_g += nLeach * N_REF_G;
+    L.nitrogen[c] += dep;
+    fx.nDeposition_g += dep * N_REF_G;
     L.salinity_dSm[c] -= Math.min(L.salinity_dSm[c], 0.02 * (perc / 100) * p.soilTimeAcceleration * L.salinity_dSm[c]);
     // Salts return from saline parent material or groundwater where evaporation dominates.
     if (pm.salinity > 0 && L.waterTable_m[c] < 1) L.salinity_dSm[c] += 0.1 * years * (pm.salinity - L.salinity_dSm[c]);
@@ -206,17 +235,30 @@ export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): v
     const baseSat = (L.calcium[c] + L.magnesium[c] + L.potassium[c]) / 3;
     const target = (1 - pm.buffer) * (4 + 3.6 * baseSat) + pm.buffer * pm.pH0;
     L.pH[c] += Math.min(1, 0.1 * years) * (target - L.pH[c]);
-    // Litter decomposition (k ~0.4/yr at 10 degC, moist; slowed when waterlogged) and organic matter.
-    const kLit = 0.4 * tF * (0.2 + 0.8 * Math.min(1, moist * 1.5)) * (sat ? 0.25 : 1);
-    const decomposed = L.litter_gC_m2[c] * Math.min(0.9, kLit * years);
+    // Litter decomposition (k ~0.4/yr at 10 degC, moist; slowed when waterlogged; Olson 1963 k values
+    // of 0.2-1/yr for temperate litters) and organic matter, at real rates x decomposer activity.
+    // Litterfall of the unsimulated overstory (woodland canopy) [A].
+    const over = (1 - L.canopyOpenness[c]) * 300 * realYears;
+    L.litter_gC_m2[c] += over;
+    fx.overstoryLitter_gC += over;
+    const kLit = 0.4 * tF * (0.2 + 0.8 * Math.min(1, moist * 1.5)) * (sat ? 0.25 : 1) * decomp;
+    const decomposed = L.litter_gC_m2[c] * Math.min(0.9, kLit * realYears);
     L.litter_gC_m2[c] -= decomposed;
     // 30% of decomposed litter carbon enters soil organic matter; 1% OM ~ 400 gC m-2 in 30 cm [A].
-    L.organicMatter_pct[c] += (0.3 * decomposed) / 400;
-    const omLoss = L.organicMatter_pct[c] * Math.min(0.5, 0.02 * tF * (sat ? 0.1 : 1) * years);
+    L.organicMatter_pct[c] += (LITTER_TO_SOM * decomposed) / OM_GC_PER_PCT;
+    const omLoss = L.organicMatter_pct[c] * Math.min(0.5, 0.02 * tF * (sat ? 0.1 : 1) * realYears * decomp);
     L.organicMatter_pct[c] -= omLoss;
-    // Mineralization releases N (and some P) from organic matter and decomposing litter.
-    L.nitrogen[c] += 0.02 * omLoss + 0.0004 * decomposed;
-    L.phosphorus[c] += 0.004 * omLoss + 0.00005 * decomposed;
+    const omLossC = omLoss * OM_GC_PER_PCT;
+    fx.heteroResp_gC += (1 - LITTER_TO_SOM) * decomposed + omLossC;
+    // Mineralization: organic matter releases N and P at its C:N and C:P. Litter N (C:N 40) is all
+    // immobilized in new organic matter (0.3 / 12 = 1 / 40); building organic matter at C:P 100 from
+    // litter at C:P 400 draws extra P from the available pool (microbial immobilization).
+    const nMin = omLossC / CN_SOM;
+    const pMin = omLossC / CP_SOM - decomposed * (LITTER_TO_SOM / CP_SOM - 1 / CP_PLANT);
+    L.nitrogen[c] += nMin / N_REF_G;
+    L.phosphorus[c] += pMin / P_REF_G;
+    fx.nMineralized_g += nMin;
+    fx.pMineralized_g += pMin;
     // Erosion: runoff on steep ground with little cover removes soil (cm), deposited downslope.
     const cover = Math.min(1, L.leafArea_m2[c] / (world.cellSize_m ** 2) + L.litter_gC_m2[c] / 300);
     const silt = Math.max(0, 100 - L.sand_pct[c] - L.clay_pct[c]);
@@ -227,8 +269,11 @@ export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): v
       L.soilDepth_cm[c] -= loss;
       const to = L.flowTo[c];
       if (to >= 0) { depositDepth[to] += loss; depositNut[to] += loss * 0.02; }
-      L.nitrogen[c] -= Math.min(L.nitrogen[c] * 0.5, loss * 0.02);
-      L.phosphorus[c] -= Math.min(L.phosphorus[c] * 0.5, loss * 0.02);
+      const nE = Math.min(L.nitrogen[c] * 0.5, loss * 0.02), pE = Math.min(L.phosphorus[c] * 0.5, loss * 0.02);
+      L.nitrogen[c] -= nE;
+      L.phosphorus[c] -= pE;
+      fx.nLeached_g += nE * N_REF_G;
+      fx.pLeached_g += pE * P_REF_G;
     }
     // Flood deposition of fine sediment and nutrients (alluvium).
     if (L.floodDays[c] > 0) { depositDepth[c] += 0.05 * years; depositNut[c] += 0.01 * years; }
@@ -240,13 +285,19 @@ export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): v
       L.soilDepth_cm[c] += depositDepth[c];
       L.nitrogen[c] += depositNut[c];
       L.phosphorus[c] += depositNut[c];
+      fx.nLeached_g -= depositNut[c] * N_REF_G;
+      fx.pLeached_g -= depositNut[c] * P_REF_G;
     }
     L.soilDepth_cm[c] = r1(clamp(L.soilDepth_cm[c], 0.5, 250));
     L.potassium[c] = r3(clamp(L.potassium[c], 0.01, 1));
     L.calcium[c] = r3(clamp(L.calcium[c], 0.01, 1));
     L.magnesium[c] = r3(clamp(L.magnesium[c], 0.01, 1));
-    L.phosphorus[c] = r3(clamp(L.phosphorus[c], 0.01, 1));
-    L.nitrogen[c] = r3(clamp(L.nitrogen[c], 0.01, 1));
+    // Above the pool ceiling, N is lost (leaching and denitrification) and P is fixed in unavailable forms.
+    const nC = r3(clamp(L.nitrogen[c], 0.01, 1)), pC = r3(clamp(L.phosphorus[c], 0.01, 1));
+    fx.nLeached_g += (L.nitrogen[c] - nC) * N_REF_G;
+    fx.pLeached_g += (L.phosphorus[c] - pC) * P_REF_G;
+    L.phosphorus[c] = pC;
+    L.nitrogen[c] = nC;
     L.metals[c] = r3(clamp(L.metals[c], 0, 1));
     L.salinity_dSm[c] = r2(clamp(L.salinity_dSm[c], 0, 60));
     L.pH[c] = r2(clamp(L.pH[c], 3, 10));
@@ -254,6 +305,7 @@ export function soilProcesses(world: World, p: SimParams, meanTemp_C: number): v
     L.litter_gC_m2[c] = r1(Math.max(0, L.litter_gC_m2[c]));
   }
   deriveSoil(world);
+  return fx;
 }
 
 export { r3 as round3 };

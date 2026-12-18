@@ -64,6 +64,7 @@ export function makeView(s: SimState, censusAfterTick = -1): SimView {
     individuals: s.individuals.filter((i) => i.alive).map(liteInd),
     cohorts: s.cohorts.map((c) => ({ templateId: c.templateId, kind: c.kind, count: c.count, cell: c.cell })),
     lineages: s.lineages, events: s.events, counters: s.counters, census, climateLog: s.climateLog,
+    animals: s.animals, ledger: s.ledger, occupancy: s.occupancy, demoCounts: s.demoCounts, baseline: s.baseline,
   };
 }
 

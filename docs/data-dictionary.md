@@ -1,4 +1,4 @@
-# Data dictionary (schema version 2, simulator 0.4.0)
+# Data dictionary (schema version 3, simulator 0.5.0)
 
 All state is plain JSON. Types are in `src/engine/core/types.ts`.
 
@@ -6,7 +6,7 @@ All state is plain JSON. Types are in `src/engine/core/types.ts`.
 
 | Field | Type / unit | Meaning |
 | --- | --- | --- |
-| `schemaVersion` | integer | Save schema version (2 from simulator 0.4.0; schema 1 saves are refused). |
+| `schemaVersion` | integer | Save schema version (3 from simulator 0.5.0; older schemas are refused). |
 | `simVersion` | string | Simulator version that created the state. |
 | `seed` | string | Random seed. |
 | `scenario` | ScenarioSettings | World size, cell size (m), latitude (°), patch count and optional `patchWeights`, `terrain` (TerrainSettings), `geology` (GeologySettings), `barriers` (rectangles), founders. |
@@ -97,13 +97,13 @@ Every edit is a command with the tick it applies at, kept in `commandLog` for re
 
 | `type` | Fields | Effect |
 | --- | --- | --- |
-| `introduce` | `templateId`, `cell`, `count` | Adds founders. |
+| `introduce` | `templateId`, `cell`, `count`, optional `traitShift` (trait → standardized shift), optional `newLineage` (name) | Adds founders; with `newLineage`, as a separate lineage; with `traitShift`, with edited genomes. |
 | `editCells` | `cells`, `layer` (one of `EDITABLE_LAYERS`), `mode` 'set' or 'add', `value` | Changes a soil, terrain, light or disturbance-pressure layer, clamped to its range; derived layers recomputed. |
 | `setWater` | `cells`, `water` (0–3) | Adds or removes streams, ponds, marsh. |
 | `setBarrier` | `cells`, `value` 0/1 | Builds or removes barriers. |
 | `paintHabitat` | `cells`, `kind` | Paints a habitat patch (corridor); removes barriers. |
 | `disturb` | `cells`, `kind` 'fire', 'flood', 'erode' or 'clear' | User disturbance. |
-| `setParam` | `path`, `value` | `climate.<name>`, `<global name>`, `tp.<templateId>.<name>` or `world.latitude_deg`; clamped by `PARAM_LIMITS`. |
+| `setParam` | `path`, `value` | `climate.<name>`, `<global name>`, `interactions.<name>`, `animals.<name>` (releases animals at once), `tp.<templateId>.<name>` or `world.latitude_deg`; clamped by `PARAM_LIMITS`. |
 
 ### Mycorrhiza layer
 
@@ -253,3 +253,56 @@ dominance `h`, and expressing phases.
 * `CensusRecord.niches[lineageId]`: realized niche, `n`, and [mean, SD] of `pH`, `moisture` (soil
   water fraction), `tempOffset_C`, `light` (canopy openness), `salinity_dSm`, `metals`, plus mean
   niche `traits`.
+
+## Stage 5 additions (schema 3)
+
+### SimState
+
+| Field | Type / unit | Meaning |
+| --- | --- | --- |
+| `animals` | Animal[] | `id`, `species` ('pollinator', 'grazer', 'frugivore'), `cell`, `energy_kJ`, `bornTick`, `activeDays` (days not in diapause or migration), `gut` (seed ids and tick eaten). |
+| `ledger` | LedgerYear[] | One per calendar year (last 300). `carbon` (gC m⁻² of map per year): `gpp`, `autoResp`, `growthResp`, `litterfall`, `overstoryLitter`, `heteroResp`, `fire`, `grazed`, `propagules`. `water` (mm): `precip`, `interception`, `evapotranspiration`, `runoffOut`, `percolation`, `seepage`, `storageChange` (unused, 0). `nitrogen` / `phosphorus` (g m⁻²): `deposition` / `weathering`, `uptake`, `returned` (in dead tissue, informational), `mineralized` (incl. dung N), `leached` (incl. ceiling losses, erosion, minus deposits), `fire` (P: negative = ash input), `unmet`. `startPools` and `pools`: `plantC`, `litterC`, `soilOrganicC` (gC m⁻²), `soilWater`, `surfaceWater` (mm), `availableN`, `availableP` (g m⁻²). |
+| `occupancy` | map lineage id → patch ids | Patches occupied at the last census. |
+| `demoCounts` | map lineage id → {births, recruits, deaths, reproducers} | Counts since the last census (reset at each census). |
+| `baseline` | {seed, scenario, params, templateParams} | Creation settings; never changed. |
+
+### Individual.reproduction (new fields)
+
+`seasonsReproduced`, `lastReproYear` (−1), `firstReproTick` (−1), `sexualEvents`,
+`clonalOffspring`, `deferFlowering` (annual herb biennial switch), `vernalDays` (cold days as a
+rosette), `establishedTick` (germination tick; −1 if born free-living).
+
+### LineageRecord.lifeHistory
+
+`reproducerDeaths`, `semelparous`, `iteroparous`, `annual`, `biennial`, `reproSeasonsSum`,
+`ageAtFirstReproSum_d`, `lifespanSum_d`, `nonReproducerDeaths`, `sexualBirths`, `clonalBirths`.
+
+### CensusRecord
+
+`demography` (by lineage id): `n` (free-living), `births`, `recruits`, `deaths`, `reproducers`,
+`colonized`, `vacated`, `seedBank`, `propaguleBank`, `seedBankAge_d`, `patches` (ids),
+`bankOnlyPatches`, `genets`, `ramets`, `lambda`. `animals`: counts by species (when animals are on).
+
+### SimParams
+
+| Field | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `interactions.facilitation` | 0.5 | 0–3 | Nurse effect strength |
+| `interactions.pathogens` | 0.5 | 0–3 | Conspecific soil-pathogen strength |
+| `interactions.seedPredation` | 0.5 | 0–3 | Seed and spore bank predation |
+| `interactions.mycorrhizalFeedback` | 0.5 | 0–3 | Mycorrhizal benefit, cost and inoculum dynamics |
+| `interactions.decomposers` | 1 | 0–5 | Multiplier on decomposition and mineralization |
+| `animals.pollinators` / `grazers` / `frugivores` | 0 / 0 / 0 | 0–500 / 0–200 / 0–200 | Starting numbers (0 = off) |
+| `nDeposition_gN_m2_yr` | 1 | 0–10 | Atmospheric N deposition |
+
+### Template parameters
+
+Annual herb: `vernalizationDays` 40, `rosetteBreakDay` 60, `rosetteDay` 240, new stage `rosette`.
+Seed plants: `runnerRate_d` (0; perennial herb 0.01), `runnerMinBiomass_gC` 6, `runnerCost_gC` 1.5,
+`runnerFirstDay` 150, `runnerLastDay` 270.
+
+### Genome
+
+Two QTLs on chromosome 4, sporophyte-expressed: `VRN1` (20 cM; vernalization +1) and `PEP1`
+(50 cM; perennation +1, reproductive effort −0.3); 93 loci per set. Traits `vernalization` and
+`perennation` (angiosperms).

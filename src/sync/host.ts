@@ -71,7 +71,7 @@ export class EngineHost {
         return;
       case 'runTo':
         if (!this.state) return;
-        this.target = m.target === 'season' ? nextSeasonStartTick(this.state.tick) : nextYearStartTick(this.state.tick);
+        this.target = typeof m.target === 'number' ? Math.max(this.state.tick, m.target) : m.target === 'season' ? nextSeasonStartTick(this.state.tick) : nextYearStartTick(this.state.tick);
         this.last = this.t.now();
         this.schedule(0);
         return;

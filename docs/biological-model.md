@@ -558,6 +558,107 @@ reproduction, dispersal and death. Tests demonstrate Wright–Fisher drift in sm
 founder effects (2 founders carry fewer alleles than 40), F_IS ≈ 1 for fully homozygous sporophytes,
 and high F_ST for demes fixed for different alleles.
 
+## 10. Life histories, populations, communities and ecosystem cycles (stage 5)
+
+Code: `src/engine/ecology/` (`lifeHistory.ts`, `demography.ts`, `interactions.ts`, `animals.ts`,
+`ledger.ts`, `sandbox.ts`), `lifecycles/angiosperms.ts`, `lifecycles/seedPlant.ts`,
+`environment/geology.ts`, `environment/hydrology.ts`.
+
+### 10.1 Life histories are measured, and some are heritable
+
+| Process | Modelled | Simplified / assumed | Parameters |
+| --- | --- | --- | --- |
+| Strategy measurement | Every individual records the calendar years in which it reproduced sexually, its first reproduction, its establishment (germination) day and its clonal offspring. When a free-living individual of the template's dominant phase dies, the lineage's `lifeHistory` record is updated: semelparous (one breeding year) or iteroparous; annual (established and bred in one calendar year, lived ≤ 365 d); biennial (bred once, in the year after establishment); clonal share of births. Labels such as "mostly annual, semelparous" are read from these shares, so they can change over time [A]. | Strategies are categories over a continuum; a lineage gets a label only after 5 reproducers have died. | — |
+| Biennial switch (annual herb) | [E] Winter-annual and biennial habits in Brassicaceae depend on a vernalization requirement set by FRIGIDA/FLC (Michaels & Amasino 1999). [A] At germination a seedling defers flowering with probability logistic(2 × (vernalization − 1.5)) (≈ 5% for founders). Deferred plants harden into a frost-tolerant rosette (frost kill −20 °C, respiration 0.002 d⁻¹) from day 240, count cold days (< 5 °C), regrow in spring and flower only after 40 cold days. | One QTL (`VRN1`, chromosome 4) carries the trait; no FLC epigenetics or autonomous pathway. | `vernalizationDays` 40 (range 0–90), `rosetteDay` 240, `rosetteBreakDay` 60 |
+| Perennation switch (annual herb) | [E] PEP1, an FLC orthologue, keeps some meristems vegetative so *Arabis alpina* is perennial (Wang et al. 2009). [A] After seed release before day 270 a plant returns to vegetative growth with probability logistic(2 × (perennation − 1.5)) and must pass another winter before flowering again; otherwise it dies. | `PEP1` QTL also lowers reproductive effort (−0.3), a cost of perenniality. | — |
+| Runners (perennial herb) | [E] Many perennial herbs spread by stolons that root at nodes (Harper 1977). [A] From day 150 to 270, an adult above 6 gC roots a juvenile ramet (same genet, mitotic copy) in a free neighbouring soil cell with daily chance 0.01 × 2 × clonal module, costing 1.5 gC. Other templates already had rhizomes (lycophytes, ferns), gemmae and fragmentation (bryophytes). | No clonal integration (ramets are independent at once). | `runnerRate_d` 0.01 (0–0.05), `runnerMinBiomass_gC` 6, `runnerCost_gC` 1.5 |
+
+### 10.2 Propagule banks, demography and metapopulations
+
+* Banks [A] (unchanged mechanisms, now measured): seeds are individuals with a dormancy-breaking
+  chill requirement and a dormant background hazard; spore and gemma banks are cohorts that lose
+  `bankDecay_yr` per year; pollen expires after 10 days.
+* Census demography per lineage (every 30 d): free-living N, births, recruits (germinations and
+  free-living clonal or spore births), deaths, plants breeding for the first time that year, seed
+  bank size and mean age, spore bank units, occupied habitat patches (free-living plants or seeds;
+  patches held only by seeds shown separately), genets vs ramets, and λ = N / N at the previous
+  census. Recruitment limitation, density dependence (slot caps per cell, light and nutrient
+  competition, pathogens, seed predation) and demographic stochasticity (every birth, death and
+  establishment is a random draw) are therefore visible, not imposed.
+* Metapopulation [E concept: Levins 1969; Hanski 1998]: patch occupancy is compared between censuses;
+  new patches are logged as colonizations, lost patches as local extinctions. Recolonization
+  happens only by dispersal or banks.
+* Event detection [A, display heuristics]: recruitment pulse ≥ 20 recruits and ≥ 2 × the largest
+  value of the previous 12 censuses; bloom (mass flowering, coning or sporulation) ≥ 25 plants and
+  ≥ 1.5 × that maximum; crash: free-living N halves from ≥ 40 in one census interval.
+* Population size is not evolutionary success: the Ecology tab shows N beside persistence, patch
+  spread, genets, He and Ne.
+
+### 10.3 Interaction modules (`params.interactions`, strength 0 = off; defaults 0.5)
+
+| Module | Mechanism | Form [A] | Sources |
+| --- | --- | --- | --- |
+| Facilitation | Nurse plants reduce drought stress below them, more so under stress (stress-gradient hypothesis) | Plants < 0.5 m: waterF += s × 0.6 × (1 − e^−(LAI above + side shade)) × (1 − waterF). Shading is the cost, already in the light model. | Bertness & Callaway 1994; Brooker et al. 2008 |
+| Soil pathogens | Conspecific negative density dependence (Janzen–Connell) | Extra daily hazard of free-living sporophytes < 0.5 m: s × 0.003 × A/(A + 20) × e^−0.25·defense × (0.5 + soil moisture), A = gC of same-template plants ≥ 0.5 m in the 3 × 3 neighbourhood | Janzen 1970; Connell 1971; Comita et al. 2014; Bagchi et al. 2014 |
+| Seed and spore predation | Granivores and microbes concentrate on seed patches | Seeds in the bank die at daily p = s × 0.0015 × D/(D + 10), D = seeds in 3 × 3; spore and gemma banks lose an extra s × 0.0005 d⁻¹ | Crawley 2000; Hulme 1998 |
+| Mycorrhizal feedback | Most vascular plants are mycorrhizal; the fungus improves N and P uptake for 4–20% of fixed carbon; inoculum depends on hosts (plant–soil feedback) | Rooted free-living sporophytes: nutrient factor × (1 + s × 0.8 × inoculum × (1 − soil nutrients)); carbon cost s × 0.15 × inoculum of GPP. Inoculum grows under hosts (roots or overstory) by s × 0.004 × cover × (1 − m) per day and decays without them by s × 0.0004 × (1 − cover) × (m − floor). | Smith & Read 2008; Brundrett & Tedersoo 2018; Bever et al. 1997 |
+| Decomposers | Decomposition and mineralization are microbial services | Multiplier on litter decomposition and SOM mineralization (default 1, range 0–5) | Chapin et al. 2011 |
+
+Bryophytes are not treated as mycorrhizal, although many liverworts and hornworts host fungal
+symbionts (Field & Pressel 2018) [A].
+
+### 10.4 Animal agents (off by default; `params.animals` = starting numbers)
+
+Each agent has energy (kJ), a daily cost, movement, feeding, breeding in a season when above an
+energy threshold, and death from starvation, age (active days) or a background hazard.
+Populations are open: below a tenth of the starting number, an immigrant arrives at the map edge
+with daily chance 1/30. Animals do not evolve [A].
+
+| Species | Feeding and effect | Energy (kJ) | Notes |
+| --- | --- | --- | --- |
+| Solitary bee | Active on warm (≥ 10 °C), dry growing-season days while flowers are open anywhere; moves to the best of 10 sampled cells within 8 for open animal-pollinated flowers; up to 20 visits a day at 0.06 kJ each. Its visits set the pollinator field (visits per flower / 3), so seed set depends on flowers attracting and feeding bees | max 12, cost 0.3 d⁻¹, 60 active days | Diapause costs nothing [A] |
+| Vole-sized grazer | Eats up to 6 gC d⁻¹ of free-living sporophytes < 2 m nearby, preferring palatable plants (e^−0.5·defense), ≤ 40% of a plant per day; plants below 0.02 gC die; half the eaten N returns as dung | 44 kJ gC⁻¹ × 0.5 assimilation; cost 80 d⁻¹ (field metabolic rate of a 30–40 g rodent, Nagy 1987) | Bryophytes not eaten |
+| Migratory frugivorous bird | Present days 90–300; background diet covers 95% of 60 kJ d⁻¹; eats up to 15 settled seeds < 90 d old of fleshy-fruited templates (perennial herb, ginkgo, cycad) at 3 kJ each; 25% destroyed, the rest dropped the next day up to 8 cells away, preferring perches (overstory, tall plants) | max 400 | Directed dispersal (Wenny 2001); gut passage does not lower viability (Traveset 1998) [A] |
+
+### 10.5 Ecosystem budgets (carbon, water, nitrogen, phosphorus)
+
+[E] principles: plants acquire energy only from light; fixed carbon returns to the air through
+plant, decomposer and animal respiration and fire, and its energy is dissipated, never recycled.
+Water and mineral nutrients cycle. [A] implementation:
+
+* Carbon: GPP, maintenance respiration (including mycorrhizal carbon and overflow respiration when
+  labile pools exceed their ceilings), construction cost (25% of invested carbon), tissue turnover
+  and death to litter (all labile and stored carbon goes with the tissue), litter decomposition
+  (k = 0.4 yr⁻¹ at 10 °C, moist; Olson 1963 range 0.2–1) of which 30% becomes soil organic matter,
+  SOM loss 2% yr⁻¹ at 10 °C, overstory litterfall (1 − canopy openness) × 300 gC m⁻² yr⁻¹
+  (temperate forests 200–400), fire, herbivory, spore and ovule costs.
+* Nitrogen and phosphorus: soil N and P indices are pools (index 1 = 10 g available N m⁻² and 2 g
+  labile P m⁻²). Growth takes N at tissue C:N 40 and P at C:P 400 from the cell; demand beyond the
+  pool is recorded as unmet. Litter N and P are immobilized when litter becomes SOM (C:N 12, C:P
+  100; Cleveland & Liptzin 2007) and released when SOM decays. Inputs: N deposition (default 1 g N
+  m⁻² yr⁻¹; 0.1–2 typical of temperate regions), P weathering, dung, ash P. Losses: nitrate leaching
+  (share of available N rising with percolation, up to 50% per step), losses above the pool ceiling
+  (leaching, denitrification, P fixation), fire volatilization of 10% of available N, erosion.
+* Water: rain, interception, evapotranspiration, runoff off the map, deep drainage, groundwater
+  seepage and storage change, from the routed daily hydrology.
+* Time: decomposition, mineralization and nitrate leaching run at real rates; `soilTimeAcceleration`
+  (default 10) now speeds only pedogenic processes (weathering, soil formation, base-cation
+  leaching, pH, salts, erosion).
+* Closure: each year's residual (change in pools − net inputs) is shown. In tests it stays within
+  5% of throughput (C, N, P) and 2% of rain (water). Residual sources: founders and spores
+  establishing with carbon that has no source flux, and rounding.
+
+### 10.6 Sandbox and experiments
+
+* Introductions: count, optional new named lineage, optional genome edits. A trait shift d moves
+  allele values at every QTL expressed in the founder's phase by d × e / Σe² (e = effect on the
+  trait), so pleiotropic traits move too [A].
+* Protected baseline: seed, scenario, parameters and lineage parameters at creation are stored in
+  `state.baseline`, never changed by commands. "Compare with the baseline" rebuilds that world in a
+  second worker, runs it to the current day and compares organisms, patches, He, plant and soil
+  carbon and event counts; "Restart from baseline" rebuilds it in place.
+* Founders: the number of founders per organism for a rebuilt world.
+
 ## Sources
 
 Carried from the design spec bibliography; † were opened when the spec was written. Numbers in this
@@ -616,3 +717,30 @@ references for the methods and directions used, and numbers are not calibrated a
 * Bond and Keeley (2005). Fire as a global 'herbivore': the ecology and evolution of flammable ecosystems. *Trends in Ecology and Evolution* 20: 387–394.
 * Coley, Bryant and Chapin (1985). Resource availability and plant antiherbivore defense. *Science* 230: 895–899.
 * Grime (1977). Evidence for the existence of three primary strategies in plants and its relevance to ecological and evolutionary theory. *American Naturalist* 111: 1169–1194.
+
+Added in stage 5 (life histories, ecology, ecosystem cycles). Not opened in this stage; standard
+references for the mechanisms and directions used. Numbers are model choices within the ranges
+these works describe, not calibrations.
+
+* Michaels and Amasino (1999). *FLOWERING LOCUS C* encodes a novel MADS domain protein that acts as a repressor of flowering. *Plant Cell* 11: 949–956.
+* Wang, Farrona, Vincent, Joecker, Schoof, Turck, Alonso-Blanco, Coupland and Albani (2009). PEP1 regulates perennial flowering in *Arabis alpina*. *Nature* 459: 423–427.
+* Harper (1977). *Population Biology of Plants*. Academic Press.
+* Levins (1969). Some demographic and genetic consequences of environmental heterogeneity for biological control. *Bulletin of the ESA* 15: 237–240.
+* Hanski (1998). Metapopulation dynamics. *Nature* 396: 41–49.
+* Bertness and Callaway (1994). Positive interactions in communities. *Trends in Ecology and Evolution* 9: 191–193.
+* Brooker et al. (2008). Facilitation in plant communities: the past, the present, and the future. *Journal of Ecology* 96: 18–34.
+* Janzen (1970). Herbivores and the number of tree species in tropical forests. *American Naturalist* 104: 501–528.
+* Connell (1971). On the role of natural enemies in preventing competitive exclusion in some marine animals and in rain forest trees. In *Dynamics of Populations*, PUDOC.
+* Comita, Queenborough, Murphy, Eck, Xu, Krishnadas, Beckman and Zhu (2014). Testing predictions of the Janzen–Connell hypothesis: a meta-analysis. *Journal of Ecology* 102: 845–856.
+* Bagchi et al. (2014). Pathogens and insect herbivores drive rainforest plant diversity and composition. *Nature* 506: 85–88.
+* Crawley (2000). Seed predators and plant population dynamics. In Fenner (ed.) *Seeds: The Ecology of Regeneration in Plant Communities*, 2nd ed. CABI.
+* Hulme (1998). Post-dispersal seed predation: consequences for plant demography and evolution. *Perspectives in Plant Ecology, Evolution and Systematics* 1: 32–46.
+* Smith and Read (2008). *Mycorrhizal Symbiosis*, 3rd ed. Academic Press.
+* Brundrett and Tedersoo (2018). Evolutionary history of mycorrhizal symbioses and global host plant diversity. *New Phytologist* 220: 1108–1115.
+* Bever, Westover and Antonovics (1997). Incorporating the soil community into plant population dynamics: the utility of the feedback approach. *Journal of Ecology* 85: 561–573.
+* Field and Pressel (2018). Unity in diversity: structural and functional insights into the ancient partnerships between plants and fungi. *New Phytologist* 220: 996–1011.
+* Nagy (1987). Field metabolic rate and food requirement scaling in mammals and birds. *Ecological Monographs* 57: 111–128.
+* Wenny (2001). Advantages of seed dispersal: a re-evaluation of directed dispersal. *Evolutionary Ecology Research* 3: 51–74.
+* Traveset (1998). Effect of seed passage through vertebrate frugivores' guts on germination: a review. *Perspectives in Plant Ecology, Evolution and Systematics* 1: 151–190.
+* Olson (1963). Energy storage and the balance of producers and decomposers in ecological systems. *Ecology* 44: 322–331.
+* Cleveland and Liptzin (2007). C:N:P stoichiometry in soil: is there a "Redfield ratio" for the microbial biomass? *Biogeochemistry* 85: 235–252.

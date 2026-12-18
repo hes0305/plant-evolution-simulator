@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.0 — stage 5: life histories, populations, communities and ecosystem cycles (2026-12-18)
+
+Simulation version 0.5.0, save schema 3 (older saves are refused; start a new world).
+
+* Life histories are measured from individuals (semelparous or iteroparous, annual, biennial,
+  perennial, clonal share of births) per lineage. The annual herb has heritable biennial
+  (vernalization, `VRN1`) and perennial (`PEP1`) switches and a new overwintering rosette stage;
+  the perennial herb spreads by runners (ramets of one genet).
+* Demography at every census: births, recruits, deaths, seed and spore banks (with seed age),
+  patch occupancy (seed-held patches counted), genets and ramets, λ. Colonization, local
+  extinction, recruitment pulses, mass flowering or sporulation and crashes go to the event log,
+  which now has type and organism filters.
+* Interaction modules with adjustable strengths: nurse-plant facilitation, conspecific soil
+  pathogens (Janzen–Connell), seed and spore predation, mycorrhizal feedback with a carbon cost,
+  decomposer activity.
+* Optional animal agents with energy budgets: solitary bees (their visits now drive pollination),
+  vole-sized grazers, migratory fruit-eating birds that destroy some seeds and carry others to
+  perches.
+* Ecosystem budgets per year for carbon, water, nitrogen and phosphorus, with closure residuals.
+  Plant growth draws N and P from soils at tissue stoichiometry; decomposition and mineralization
+  are stoichiometric and run at real rates (soil acceleration now applies to pedogenesis only);
+  N deposition, nitrate leaching, ash P and dung N; overstory litterfall as an external carbon input.
+* Sandbox: introductions with a founder count, a separate named lineage and genome edits (trait
+  shifts through the QTLs); a protected baseline saved with every world, a side-by-side comparison
+  with the baseline run to the same day in a second worker, restart from baseline, and a founders
+  editor for new worlds. New Ecology and Experiment tabs.
+* Tests: 149 (19 new in `tests/ecology.test.ts`); the demo prints life histories, demography,
+  events and budgets, and runs a second world with animals.
+
 ## 0.4.1 — engine in a Web Worker, offline cache (2026-12-18)
 
 The simulation model is unchanged (simulation version stays 0.4.0): the same seed gives the same

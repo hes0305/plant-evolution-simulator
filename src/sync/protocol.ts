@@ -2,7 +2,8 @@
 import type { CommandInput, SimState } from '../engine';
 import type { CellDetail, SimView, TraitQuery, TraitSummaryData } from './view';
 
-export type RunTarget = 'season' | 'year';
+/** Run to the next season or year start, or to an absolute tick (used to run a baseline to the current tick). */
+export type RunTarget = 'season' | 'year' | number;
 
 export type ToWorker =
   | { type: 'setState'; state: SimState }

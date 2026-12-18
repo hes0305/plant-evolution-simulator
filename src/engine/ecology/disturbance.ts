@@ -10,7 +10,8 @@
  * In burned cells: seeds in the soil mostly survive (85%), gametophytes rarely (25%), sporophytes
  * survive with a probability that rises with height (bark), stored reserves (resprouting), defense
  * and thermal tolerance; survivors lose 60% of their biomass. Litter burns; ash adds available
- * nutrients, P, K and Ca and raises pH; some N volatilizes.
+ * nutrients, K and Ca, returns the burned tissue's P (C:P 400) and raises pH; tissue N and 10% of
+ * the available N volatilize (stage 5 ledger).
  * Grazing: plants under 2 m lose 1% x intensity x palatability of their biomass per day,
  * palatability = exp(-0.5 x defense); small seedlings can be killed. Bryophytes are not grazed.
  * Trampling: individuals under 30 cm are killed at 0.2% x intensity per day (bryophytes half), and
@@ -23,6 +24,7 @@ import { kill, stageDef } from '../organisms/individual';
 import { logEvent, count } from '../core/events';
 import { deriveSoil } from '../environment/geology';
 import { currentClimateYear } from '../environment/climate';
+import { ledgerNow, mapArea, CN_PLANT, N_REF_G, P_REF_G, CP_PLANT } from './ledger';
 
 const FIRE_MAX_CELLS = 5000;
 
@@ -66,20 +68,34 @@ function burnCell(ctx: Ctx, cell: number): number {
   const L = s.world.layers;
   const rng = ctx.rng('disturbance');
   let killed = 0;
+  let burnedLive = 0;
   for (const m of ctx.byCell.get(cell) ?? []) {
     if (!m.alive) continue;
     if (!rng.chance(fireSurvival(ctx, m))) { kill(ctx, m, 'fire'); killed++; continue; }
     const sd = stageDef(ctx, m);
     if (sd.lifestyle === 'freeLiving') {
-      m.size.biomass_gC = Math.round(m.size.biomass_gC * 0.4 * 1e7) / 1e7 || 0;
+      const after = Math.round(m.size.biomass_gC * 0.4 * 1e7) / 1e7 || 0;
+      burnedLive += m.size.biomass_gC - after;
+      m.size.biomass_gC = after;
       m.health.stress = Math.min(1, m.health.stress + 0.2);
     }
   }
   for (const c of s.cohorts) if (c.cell === cell) c.count = c.kind === 'pollen' ? 0 : Math.floor(c.count * 0.5);
+  // Stage 5 ledger: burned carbon (litter, which now includes the dead, and 60% of survivors'
+  // tissue) goes to the air; its N volatilizes with 10% of the available N; its P stays as ash.
+  const area = s.world.cellSize_m ** 2;
+  const burnedC_m2 = L.litter_gC_m2[cell] + burnedLive / area;
+  const y = ledgerNow(s);
+  const mapA = mapArea(s);
+  y.carbon.fire += (burnedC_m2 * area) / mapA;
+  y.nitrogen.fire += (L.nitrogen[cell] * 0.1 * N_REF_G * area) / mapA;
+  const ashP = Math.min(1 - L.phosphorus[cell], burnedC_m2 / CP_PLANT / P_REF_G);
+  y.phosphorus.fire -= (ashP * P_REF_G * area) / mapA;
+  void CN_PLANT;
   L.litter_gC_m2[cell] = 0;
   L.soilNutrients[cell] = Math.min(1, L.soilNutrients[cell] + 0.15);
   L.nitrogen[cell] = Math.round(L.nitrogen[cell] * 0.9 * 1000) / 1000;
-  L.phosphorus[cell] = Math.min(1, Math.round((L.phosphorus[cell] + 0.05) * 1000) / 1000);
+  L.phosphorus[cell] = Math.min(1, Math.round((L.phosphorus[cell] + ashP) * 1000) / 1000);
   L.potassium[cell] = Math.min(1, Math.round((L.potassium[cell] + 0.05) * 1000) / 1000);
   L.calcium[cell] = Math.min(1, Math.round((L.calcium[cell] + 0.05) * 1000) / 1000);
   L.pH[cell] = Math.min(10, Math.round((L.pH[cell] + 0.2) * 100) / 100);
@@ -140,7 +156,10 @@ export function disturbancePhase(ctx: Ctx): void {
     if (L.canopyOpenness[c] > L.canopyBase[c]) L.canopyOpenness[c] = Math.round((L.canopyOpenness[c] - (L.canopyOpenness[c] - L.canopyBase[c]) / (365 * 8)) * 1e5) / 1e5 || 0;
     else if (L.canopyOpenness[c] < L.canopyBase[c]) L.canopyOpenness[c] = L.canopyBase[c];
   }
-  // Grazing and trampling.
+  // Grazing and trampling. Grazed carbon leaves with the (unsimulated) herbivores; half of its N
+  // returns to the cell's available pool as dung and urine [A] (stage 5 ledger).
+  let grazedC = 0;
+  const dungN: Record<number, number> = {};
   for (const ind of s.individuals) {
     if (!ind.alive) continue;
     const c = ind.cell;
@@ -150,10 +169,23 @@ export function disturbancePhase(ctx: Ctx): void {
     if (sd.lifestyle === 'seed' || sd.lifestyle === 'attached' || sd.lifestyle === 'endosporic') continue;
     if (g > 0 && sd.phase === 'sporophyte' && ind.size.height_m < 2) {
       const palat = Math.exp(-0.5 * (ind.traits.defense ?? 0));
-      ind.size.biomass_gC = Math.round(ind.size.biomass_gC * (1 - 0.01 * g * palat) * 1e7) / 1e7 || 0;
+      const after = Math.round(ind.size.biomass_gC * (1 - 0.01 * g * palat) * 1e7) / 1e7 || 0;
+      grazedC += ind.size.biomass_gC - after;
+      dungN[c] = (dungN[c] ?? 0) + (ind.size.biomass_gC - after) / CN_PLANT * 0.5;
+      ind.size.biomass_gC = after;
       if (ind.size.biomass_gC < 0.05 && rng.chance(0.003 * g * palat)) { kill(ctx, ind, 'grazed'); L.lastDisturbance[c] = s.tick; continue; }
     }
     if (t > 0 && ind.size.height_m < 0.3 && rng.chance(0.002 * t * (sd.phase === 'gametophyte' ? 0.5 : 1))) { kill(ctx, ind, 'trampled'); L.lastDisturbance[c] = s.tick; }
+  }
+  if (grazedC > 0) {
+    const y = ledgerNow(s);
+    const mapA = mapArea(s);
+    const area = world.cellSize_m ** 2;
+    y.carbon.grazed += grazedC / mapA;
+    for (const [c, nG] of Object.entries(dungN)) {
+      L.nitrogen[Number(c)] = Math.min(1, L.nitrogen[Number(c)] + nG / area / N_REF_G);
+      y.nitrogen.mineralized += nG / mapA;
+    }
   }
   // Fire ignition.
   if (s.params.fireIgnitionsPerYear > 0 && !s.weather.wet) {

@@ -4,7 +4,7 @@ import { PIPELINE } from '../src/engine';
 describe('update pipeline', () => {
   it('runs phases in the explicit order required by the design', () => {
     expect(PIPELINE.map((p) => p.id)).toEqual([
-      'commands', 'calendar', 'weather', 'hydrology', 'light', 'fields', 'disturbance', 'physiology', 'development',
+      'commands', 'calendar', 'weather', 'hydrology', 'light', 'fields', 'animals', 'disturbance', 'physiology', 'development',
       'mortality', 'gameteTransfer', 'fertilization', 'sporogenesis', 'dispersal', 'recruitment', 'statistics',
     ]);
   });

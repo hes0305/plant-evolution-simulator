@@ -29,6 +29,10 @@ import { waterFilmFertilizationPhase } from '../reproduction/waterFilmFertilizat
 import { dispersalPhase } from '../reproduction/dispersal';
 import { recruitmentPhase } from '../reproduction/recruitment';
 import { censusPhase } from '../ecology/census';
+import { ledgerNow, ledgerDay, measurePools } from '../ecology/ledger';
+import { updateMycorrhiza } from '../ecology/interactions';
+import { animalPhase, seedAnimals } from '../ecology/animals';
+import { applyTraitShift, describeShift } from '../ecology/sandbox';
 import { createLineage, checkExtinctions } from '../speciation/lineages';
 import { TEMPLATES, TEMPLATE_ORDER } from '../lifecycles/registry';
 import { stageDef } from '../organisms/individual';
@@ -56,14 +60,30 @@ export const PIPELINE: PhaseDef[] = [
     s.weather = drawWeather(s.weather, s.params.climate, s.world.latitude_deg, ctx.cal.dayOfYear, ctx.rng('weather'), ctx.rng('climate'), (s.tick - 1) / 365);
     recordClimate(s);
   } },
-  { id: 'hydrology', label: 'Water balance: interception, infiltration, runoff routing, groundwater, ponds, flooding; water film', spec: '5 Hydrology', run: (ctx) => updateHydrology(ctx.state.world, ctx.state.weather, ctx.state.params) },
+  { id: 'hydrology', label: 'Water balance: interception, infiltration, runoff routing, groundwater, ponds, flooding; water film', spec: '5 Hydrology', run: (ctx) => {
+    const s = ctx.state;
+    const fx = updateHydrology(s.world, s.weather, s.params);
+    const y = ledgerNow(s).water;
+    const n = s.world.width * s.world.height;
+    y.precip += fx.precip / n; y.interception += fx.interception / n; y.evapotranspiration += fx.evapotranspiration / n;
+    y.runoffOut += fx.runoffOut / n; y.percolation += fx.percolation / n; y.seepage += fx.seepage / n;
+  } },
   { id: 'light', label: 'Leaf area, side shading and light per cell', spec: '6 Light', run: lightPhase },
-  { id: 'fields', label: 'Biotic fields (pollinators), nutrient resupply, slow soil processes', spec: '7 Signals and biotic fields', run: (ctx) => {
+  { id: 'fields', label: 'Biotic fields (pollinators, mycorrhizal inoculum), nutrient resupply, soil processes and nutrient cycling', spec: '7 Signals and biotic fields', run: (ctx) => {
     const s = ctx.state;
     updatePollinators(s.world, s.weather);
+    updateMycorrhiza(ctx);
     updateNutrients(s.world, s.params.nutrientResupply_d);
-    if (s.tick % s.params.soilStep_d === 0) soilProcesses(s.world, s.params, normalTemp_C(s.params.climate, ctx.cal.dayOfYear, (s.tick - 1) / 365));
+    if (s.tick % s.params.soilStep_d === 0) {
+      const fx = soilProcesses(s.world, s.params, normalTemp_C(s.params.climate, ctx.cal.dayOfYear, (s.tick - 1) / 365));
+      const y = ledgerNow(s);
+      const n = s.world.width * s.world.height;
+      y.carbon.heteroResp += fx.heteroResp_gC / n; y.carbon.overstoryLitter += fx.overstoryLitter_gC / n;
+      y.nitrogen.mineralized += fx.nMineralized_g / n; y.nitrogen.leached += fx.nLeached_g / n; y.nitrogen.deposition += fx.nDeposition_g / n;
+      y.phosphorus.mineralized += fx.pMineralized_g / n; y.phosphorus.weathering += fx.pWeathering_g / n; y.phosphorus.leached += fx.pLeached_g / n;
+    }
   } },
+  { id: 'animals', label: 'Animal agents: pollinators, grazers, frugivores (move, feed, reproduce, die)', spec: '7b Animal agents (stage 5)', run: animalPhase },
   { id: 'disturbance', label: 'Disturbance: fire, grazing, trampling; overstory recovery', spec: '4 Disturbance events', run: disturbancePhase },
   { id: 'physiology', label: 'Regulatory network, acquisition, allocation, growth', spec: '8 Development signals; 9 Acquisition; 10 Allocation and growth', run: physiologyPhase },
   { id: 'development', label: 'Stage transitions', spec: '11 Stage transitions', run: (ctx) => forEachAlive(ctx, (i) => ctx.templates[i.templateId].develop(ctx, i)) },
@@ -78,6 +98,7 @@ export const PIPELINE: PhaseDef[] = [
   { id: 'recruitment', label: 'Propagule bank and establishment', spec: '17 Propagule bank and establishment', run: recruitmentPhase },
   { id: 'statistics', label: 'Census and lineage statistics', spec: '18 Logging; census', run: (ctx) => {
     const s = ctx.state;
+    ledgerDay(ctx);
     if (s.tick % s.params.censusInterval === 0) censusPhase(ctx);
     if (isYearStart(s.tick)) checkExtinctions(s);
   } },
@@ -184,10 +205,14 @@ function applyCommands(ctx: Ctx): void {
       applyEditCommand(ctx, cmd);
     } else {
       const tpl = ctx.templates[cmd.templateId];
-      const lineage = s.lineages.find((l) => l.templateId === cmd.templateId && l.extinctTick === null)
-        ?? createLineage(s, cmd.templateId, `${tpl.label} lineage`);
+      const shift = describeShift(cmd.traitShift);
+      const lineage = cmd.newLineage
+        ? createLineage(s, cmd.templateId, cmd.newLineage + (shift ? ` (${shift})` : ''))
+        : s.lineages.find((l) => l.templateId === cmd.templateId && l.extinctTick === null) ?? createLineage(s, cmd.templateId, `${tpl.label} lineage`);
+      const first = ctx.births.length;
       for (let i = 0; i < cmd.count; i++) tpl.makeFounder(ctx, cmd.cell, lineage);
-      logEvent(s, { type: 'introduction', templateId: cmd.templateId, level: 'notable', message: `Introduced ${cmd.count} ${tpl.label} founder(s) at cell ${cmd.cell}` });
+      if (shift) for (const b of ctx.births.slice(first)) applyTraitShift(ctx, b, cmd.traitShift!);
+      logEvent(s, { type: 'introduction', templateId: cmd.templateId, level: 'notable', message: `Introduced ${cmd.count} ${tpl.label} founder(s) at cell ${cmd.cell}${cmd.newLineage ? ` as lineage "${lineage.name}"` : ''}${shift ? ` with edited genomes (${shift})` : ''}` });
     }
     s.commandLog.push({ ...cmd, tick: s.tick });
   }
@@ -234,6 +259,16 @@ export function createSimulation(opts: CreateOptions): SimState {
     commandQueue: [],
     commandLog: [],
     climateLog: [],
+    animals: [],
+    ledger: [],
+    occupancy: {},
+    demoCounts: {},
+    baseline: {
+      seed: opts.seed,
+      scenario: structuredClone(scenario),
+      params: structuredClone(params),
+      templateParams: structuredClone(opts.templateParams ?? defaultTemplateParams()),
+    },
   };
   // Founders.
   const ctx = buildCtx(state, makeRngAccessor(state));
@@ -265,6 +300,8 @@ export function createSimulation(opts: CreateOptions): SimState {
     logEvent(state, { type: 'founders', templateId: f.templateId, level: 'info', message: `${f.count} ${tpl.label} founders placed` });
   }
   finishPhase(ctx);
+  seedAnimals(ctx);
+  { const y0 = ledgerNow(state); y0.pools = measurePools(ctx); y0.startPools = { ...y0.pools }; }
   count(state, 'runs');
   censusPhase(buildCtx(state, makeRngAccessor(state)));
   logEvent(state, { type: 'start', level: 'notable', message: `New world "${scenario.name}" (seed "${opts.seed}") at ${formatDate(0)}` });

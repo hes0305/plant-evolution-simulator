@@ -86,6 +86,8 @@ export const TRAITS: TraitDef[] = [
   { name: 'longevity', domain: 'lifeHistory', clades: ALL_CLADES, effect: 'Baseline of the senescence module (negative): time before senescence.' },
   { name: 'defense', domain: 'lifeHistory', clades: ALL_CLADES, effect: 'Background hazard x exp(-0.25 x value); palatability to grazers x exp(-0.5 x value); costs respiration (x 1 + 0.05 x positive value).' },
   { name: 'storageInvestment', domain: 'lifeHistory', clades: ALL_CLADES, effect: 'Baseline of the storage module: carbon put into reserves.' },
+  { name: 'vernalization', domain: 'lifeHistory', clades: ['angiosperm'], effect: 'Annual herb: chance that a seedling defers flowering to its second year after a winter as a rosette (biennial habit) = logistic(2 x (value - 1.5)).' },
+  { name: 'perennation', domain: 'lifeHistory', clades: ['angiosperm'], effect: 'Annual herb: chance that a plant survives seed release and flowers again in a later year (iteroparity) = logistic(2 x (value - 1.5)); costs reproductive effort.' },
 ];
 export const TRAIT_NAMES = TRAITS.map((t) => t.name);
 
@@ -157,6 +159,9 @@ const QTLS: LocusDef[] = [
   qtl('DEF1', 6, 40, 0.7, { defense: 1, photosynthesis: -0.3 }),
   qtl('STO1', 6, 55, 0.5, { storageInvestment: 1, stature: -0.2 }),
   qtl('STO2', 6, 70, 0.5, { storageInvestment: 0.5, dormancy: 0.3 }),
+  // Stage 5: life-history switches (after FLC/FRI vernalization and PEP1 perenniality genes).
+  qtl('VRN1', 4, 20, 0.8, { vernalization: 1 }, SPO),
+  qtl('PEP1', 4, 50, 0.5, { perennation: 1, reproEffort: -0.3 }, SPO),
 ];
 
 /** Pairwise epistasis: trait += coefficient x value_a x value_b (genotypic values at the two loci). */

@@ -5,6 +5,7 @@
  */
 import { popGenStats } from '../speciation/popgen';
 import { realizedNiches } from './niche';
+import { demographyCensus, demographyEvents } from './demography';
 import type { Ctx } from '../core/context';
 import type { CensusRecord, SimState } from '../core/types';
 
@@ -29,6 +30,13 @@ export function censusPhase(ctx: Ctx): void {
   const last = s.census[s.census.length - 1];
   rec.genetics = popGenStats(s, s.census.map((c) => c.genetics ?? {}), last ? last.tick : -1);
   rec.niches = realizedNiches(s);
+  rec.demography = demographyCensus(s, s.census);
+  demographyEvents(ctx, rec.demography, s.census);
+  if (s.animals.length || Object.values(s.params.animals).some((v) => v > 0)) {
+    const a: Record<string, number> = { pollinator: 0, grazer: 0, frugivore: 0 };
+    for (const x of s.animals) a[x.species]++;
+    rec.animals = a;
+  }
   s.census.push(rec);
   const over = s.census.length - s.params.censusLength;
   if (over > 0) s.census.splice(0, over);

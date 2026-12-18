@@ -21,7 +21,10 @@
  */
 import type { Clade, Individual, TemplateId } from '../core/types';
 import type { Glyph, LifeCycleTemplate, StageDef, StagePhysiology, TransitionDef } from './types';
-import { shiftedDay, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor, cellTemp } from './common';
+import { shiftedDay, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor, cellTemp, clonalRate } from './common';
+import { mitoticCopy } from '../genetics/genome';
+import { ledgerNow, mapArea } from '../ecology/ledger';
+import { neighbourhood } from '../environment/world';
 import { createIndividual, daysInStage, setStage, freeSlots, ageDays } from '../organisms/individual';
 import { yCount } from '../genetics/genome';
 import { releaseCohort } from '../reproduction/propagules';
@@ -53,6 +56,8 @@ export interface SeedPlantOptions {
   adultGlyph?: Glyph;
   physiology: { seed: StagePhysiology; seedling: StagePhysiology; juvenile: StagePhysiology; adult: StagePhysiology };
   founderBiomass_gC: number;
+  /** Clonal spread by runners (stolons) or rhizomes: plain-language name; rates in params (runnerRate_d etc.). */
+  clonalOrgan?: string;
   params: Record<string, number>;
   notes: string[];
 }
@@ -88,6 +93,13 @@ export const SEED_PLANT_DEFAULTS: Record<string, number> = {
   seedlingAge_d: 365,
   /** Ephedra-type second fertilization: chance that the second sperm fuses with the ventral canal nucleus. */
   secondFertilizationProb: 0,
+  /** Clonal spread (stage 5): daily chance an adult above the minimum biomass roots a runner ramet in a free neighbouring cell (x clonal module). 0 = none. */
+  runnerRate_d: 0,
+  runnerMinBiomass_gC: 6,
+  runnerCost_gC: 1.5,
+  /** Days of the year in which runners grow (after flowering). */
+  runnerFirstDay: 150,
+  runnerLastDay: 270,
 };
 
 /** Dioecious seed plants: XY sex determination at the sexUV locus [A: the mechanism varies by lineage]. */
@@ -131,9 +143,10 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
     { from: 'adult', to: 'ovule:femaleGametophyte', action: 'meiosis', note: 'Megasporangium (nucellus): one megaspore survives and forms the retained female gametophyte.' },
     { from: 'ovule:femaleGametophyte', to: 'ovule:embryo', action: 'syngamy', note: `${deliveryNote} ${fertNote}` },
     { from: 'adult', to: 'seed', action: 'seedMaturation', note: `Fertilized ovule matures into a ${o.clade === 'angiosperm' ? 'seed inside a fruit' : 'naked seed'}.` },
+    ...(o.clonalOrgan ? [{ from: 'adult', to: 'juvenile', action: 'clonal' as const, note: `${o.clonalOrgan}: a rooted ramet of the same genet (mitotic copy) in a neighbouring cell.` }] : []),
   ];
 
-  return {
+  const tpl: LifeCycleTemplate = {
     id: o.id, clade: o.clade, label: o.label, modeledOn: o.modeledOn, color: o.color,
     dominantPhase: 'sporophyte', sporeSystem: 'heterosporous', seedHabit: true,
     maleGameteDelivery: o.delivery, fertilization: o.fertilization, gnetaleanSecondFertilization: o.gnetalean,
@@ -174,6 +187,7 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
 
     reproduce(ctx, ind) {
       if (ind.stage !== 'adult') return;
+      runners(ctx, ind);
       const tp = ctx.tp(o.id);
       if (ctx.cal.dayOfYear === 0) ind.reproduction.organsInitiated = false;
       if (ind.reproduction.organsInitiated || shiftedDay(ctx, ind) < tp.coneDay || ctx.cal.dayOfYear >= 200) return;
@@ -182,13 +196,14 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
       const m = reproMultiplier(ind);
       if (makesOvules(ind)) {
         const n = Math.max(0, Math.min(Math.round(tp.maxOvulesPerYear * m), Math.floor(ind.size.biomass_gC / tp.biomassPerOvule_gC)));
-        if (n > 0) { initiateOvules(ctx, ind, n); ind.resources.carbon_gC -= n * tp.ovuleCost_gC; }
+        if (n > 0) { initiateOvules(ctx, ind, n); ind.resources.carbon_gC -= n * tp.ovuleCost_gC; ledgerNow(ctx.state).carbon.propagules += (n * tp.ovuleCost_gC) / mapArea(ctx.state); }
       }
       if (makesPollen(ind) && o.vector === 'wind') {
         releaseCohort(ctx, ind, 'pollen', tp.pollenUnitsPerYear * m * Math.min(1, ind.size.biomass_gC / (5 * tp.reproductiveMinBiomass_gC)), tp.pollenKernelMean_m, true);
       }
       count(ctx.state, `${o.clade === 'angiosperm' ? 'flowering' : 'cones'}:${o.id}:${ind.reproduction.sex}`);
     },
+
 
     pollinate(ctx, ind) {
       if (ind.stage !== 'adult' || !makesOvules(ind)) return;
@@ -223,4 +238,25 @@ export function seedPlantTemplate(o: SeedPlantOptions): LifeCycleTemplate {
       });
     },
   };
+
+  function runners(ctx: Parameters<LifeCycleTemplate['reproduce']>[0], ind: Individual): void {
+    if (!o.clonalOrgan || ind.stage !== 'adult') return;
+    const tp = ctx.tp(o.id);
+    const d = ctx.cal.dayOfYear;
+    if (!(tp.runnerRate_d > 0) || d < tp.runnerFirstDay || d > tp.runnerLastDay || ind.size.biomass_gC < tp.runnerMinBiomass_gC) return;
+    const rng = ctx.rng('clonal');
+    if (!rng.chance(clonalRate(ind, tp.runnerRate_d))) return;
+    const cells = neighbourhood(ctx.state.world, ind.cell).filter((c) => isSoil(ctx, c) && freeSlots(ctx, c, 'large') > 0);
+    if (cells.length === 0) return;
+    const p = ctx.state.params;
+    ind.size.biomass_gC -= tp.runnerCost_gC;
+    createIndividual(ctx, {
+      templateId: o.id, lineageId: ind.lineageId, genetId: ind.genetId, stage: 'juvenile',
+      genome: mitoticCopy(ind.genome, rng, p.mutationRatePerLocus / 100, p.mutationEffectSD), cell: rng.pick(cells),
+      motherId: ind.id, fatherId: null, originEvent: 'clonal', carbon_gC: tp.runnerCost_gC / 4, biomass_gC: tp.runnerCost_gC,
+      generationIndex: ind.generationIndex, lineageZygoteTick: ind.lineageZygoteTick, sex: ind.reproduction.sex, via: 'clonal',
+    });
+    count(ctx.state, `runner:${o.id}`);
+  }
+  return tpl;
 }

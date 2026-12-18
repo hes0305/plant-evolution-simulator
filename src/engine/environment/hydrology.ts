@@ -35,8 +35,12 @@ export function pet_mm(w: Weather): number {
 const POND_CAPACITY_MM = 400;
 const STREAM_BASE_MM = 40;
 
-export function updateHydrology(world: World, w: Weather, p: SimParams): void {
+/** Daily water fluxes summed over cells (mm x cells; divide by the cell count for map means). Stage 5 ledger. */
+export interface WaterFluxes { precip: number; interception: number; evapotranspiration: number; runoffOut: number; percolation: number; seepage: number }
+
+export function updateHydrology(world: World, w: Weather, p: SimParams): WaterFluxes {
   const L = world.layers;
+  const fx: WaterFluxes = { precip: 0, interception: 0, evapotranspiration: 0, runoffOut: 0, percolation: 0, seepage: 0 };
   const pet0 = pet_mm(w);
   const n = world.width * world.height;
   const runon = new Float64Array(n);
@@ -48,11 +52,18 @@ export function updateHydrology(world: World, w: Weather, p: SimParams): void {
     const to = L.flowTo[c];
     const pet = pet0 * L.radiation[c];
     const wcode = L.water[c];
+    fx.precip += w.precip_mm;
     if (wcode === WATER.pond || wcode === WATER.stream) {
-      let sw = L.surfaceWater_mm[c] + w.precip_mm + runon[c] + sub[c] - pet * 1.1;
+      const avail = L.surfaceWater_mm[c] + w.precip_mm + runon[c] + sub[c];
+      const evap = Math.min(avail, pet * 1.1);
+      fx.evapotranspiration += evap;
+      let sw = avail - evap;
       const cap = wcode === WATER.pond ? POND_CAPACITY_MM : STREAM_BASE_MM;
-      if (sw > cap) { if (to >= 0) runon[to] += sw - cap; sw = cap; }
-      L.surfaceWater_mm[c] = r2(Math.max(0, sw));
+      if (sw > cap) { if (to >= 0) runon[to] += sw - cap; else fx.runoffOut += sw - cap; sw = cap; }
+      const swR = r2(Math.max(0, sw));
+      L.surfaceWater_mm[c] = swR;
+      // Water bodies keep their soil saturated; the change is booked as seepage from groundwater.
+      fx.seepage += L.whc_mm[c] - L.soilWater_mm[c];
       L.soilWater_mm[c] = L.whc_mm[c];
       L.floodDays[c] = L.surfaceWater_mm[c] > 10 ? L.floodDays[c] + 1 : 0;
       L.film[c] = 1;
@@ -62,19 +73,23 @@ export function updateHydrology(world: World, w: Weather, p: SimParams): void {
     const whc = L.whc_mm[c];
     const lai = L.leafArea_m2[c] / cellArea + 4 * (1 - L.canopyOpenness[c]);
     const intercepted = Math.min(w.precip_mm, p.interception_mm_per_LAI * lai);
+    fx.interception += intercepted;
     const input = w.precip_mm - intercepted + runon[c] + L.surfaceWater_mm[c];
     const inf = Math.min(input, L.infiltration_mm_d[c]);
     let excess = input - inf;
     let sw = L.soilWater_mm[c] + inf + sub[c];
-    sw -= pet * (sw / whc);
+    const et = Math.min(sw, pet * (sw / whc));
+    sw -= et;
+    fx.evapotranspiration += et;
     const wt = L.waterTable_m[c];
-    if (wt < 0.9) sw += p.seepage_mm_d * (1 - Math.max(0, wt) / 0.9);
+    if (wt < 0.9) { const sp = p.seepage_mm_d * (1 - Math.max(0, wt) / 0.9); sw += sp; fx.seepage += sp; }
     // Drainage above 75% of capacity.
     const drain = Math.max(0, sw - 0.75 * whc) * p.drainage_d * (0.4 + L.sand_pct[c] / 100);
     sw -= drain;
     const inter = to >= 0 ? drain * p.interflowShare : 0;
     if (to >= 0) sub[to] += inter;
     L.percolation_mm[c] += drain - inter;
+    fx.percolation += drain - inter;
     if (sw > whc) { excess += sw - whc; sw = whc; }
     sw = Math.max(0, sw);
     // Excess water: routed downslope, lost at the world edge, or ponded in a closed depression.
@@ -84,8 +99,9 @@ export function updateHydrology(world: World, w: Weather, p: SimParams): void {
     if (excess > 0) {
       if (to >= 0) { runon[to] += excess; L.runoff_mm[c] += excess; }
       else if (!edge || wt < 0.2) ponded = excess;
+      else fx.runoffOut += excess;
     }
-    if (ponded > 0) ponded = Math.max(0, ponded - pet);
+    if (ponded > 0) { const ev = Math.min(ponded, pet); fx.evapotranspiration += ev; ponded -= ev; }
     L.surfaceWater_mm[c] = r2(ponded);
     L.floodDays[c] = ponded > 10 ? L.floodDays[c] + 1 : 0;
     L.soilWater_mm[c] = r2(sw);
@@ -103,6 +119,7 @@ export function updateHydrology(world: World, w: Weather, p: SimParams): void {
     L.film[c] = (Math.round(film * 1000) / 1000 || 0);
     L.filmHours[c] = film > 0 ? Math.min(24, (Math.round(hours * (0.7 + 0.6 * wet) * 10) / 10 || 0)) : 0;
   }
+  return fx;
 }
 
 /** Pollinator activity field [A]: warm, dry, open cells are visited more. */

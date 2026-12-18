@@ -81,7 +81,7 @@ export class MainThreadClient implements EngineClient {
   pause() { this.running = false; this.target = null; this.emit('paused'); }
   setSpeed(speed: number) { this.speed = speed; }
   step() { this.running = false; this.target = null; step(this.state); this.emit('step'); }
-  runTo(target: RunTarget) { this.target = target === 'season' ? nextSeasonStartTick(this.state.tick) : nextYearStartTick(this.state.tick); }
+  runTo(target: RunTarget) { this.target = typeof target === 'number' ? Math.max(this.state.tick, target) : target === 'season' ? nextSeasonStartTick(this.state.tick) : nextYearStartTick(this.state.tick); }
   commands(cmds: CommandInput[], apply: boolean) {
     for (const c of cmds) queueCommand(this.state, c);
     if (apply) applyPendingCommands(this.state);

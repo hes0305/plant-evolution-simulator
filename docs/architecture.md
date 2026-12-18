@@ -52,7 +52,8 @@ plants and the seed-plant routines throw for free-sporing plants.
 | 3 | `weather` | daily weather draw from the climate (with trends, drought spells, heat waves); per-year climate record | 3 Weather |
 | 4 | `hydrology` | routed water balance (interception, infiltration, runoff, evapotranspiration, drainage, seepage, ponding, flooding), water film | 5 Hydrology |
 | 5 | `light` | leaf area per cell, side shade from tall neighbours | 6 Light |
-| 6 | `fields` | pollinator activity field, nutrient resupply | 7 Signals and biotic fields |
+| 6 | `fields` | pollinator activity field, mycorrhizal inoculum, nutrient resupply, soil processes and nutrient cycling every `soilStep_d` days (fluxes to the ledger) | 7 Signals and biotic fields |
+| 6b | `animals` | animal agents (stage 5, only when enabled): bees (set the pollinator field), grazers, frugivores; move, feed, breed, die | — (stage 5) |
 | 7 | `disturbance` | canopy recovery, grazing, trampling, fire ignition and spread | 4 Disturbance |
 | 8 | `physiology` | light by height, carbon gain × niche factors, respiration, host transfer, growth, hydration, stress, GRN | 8 Development program, 9 Acquisition, 10 Allocation and growth |
 | 9 | `development` | template stage transitions, gametangia, seed germination | 11 Stage transitions |
@@ -62,12 +63,33 @@ plants and the seed-plant routines throw for free-sporing plants.
 | 13 | `sporogenesis` | meiosis in sporangia and release of spore and pollen cohorts; cones, ovules; clonal growth | 14 (sporangia), 15 Asexual reproduction |
 | 14 | `dispersal` | cohorts split into packets and moved (stopped by barriers); new seeds moved | 16 Dispersal |
 | 15 | `recruitment` | bank viability loss, germination with lazy genotype realization (no slots on barriers, ponds, streams) | 17 Propagule bank and establishment |
-| 16 | `statistics` | census every 30 ticks (with realized niches); extinction check each year | 18 Logging, census |
+| 16 | `statistics` | ledger day count and pools; census every 30 ticks (realized niches, demography, banks, patch occupancy, colonization / local-extinction / bloom / pulse / crash events, animal counts); extinction check each year | 18 Logging, census |
 
 Disturbance runs after the light and field phases and before physiology, which differs from the
 spec's order (disturbance before hydrology): a fire's open canopy and ash then affect the same
 day's growth, and the day's water balance is computed on the pre-fire canopy. All spec phases are
 now present.
+
+## Ecology layer (stage 5)
+
+New modules in `src/engine/ecology/`, each called from the existing phases rather than as a
+separate simulation:
+
+| Module | Called from | Role |
+| --- | --- | --- |
+| `lifeHistory.ts` | `createIndividual`, `setStage` (germinate), `kill`, `releaseCohort` | Per-individual reproduction history; per-lineage life-history stats; birth, recruit and death counts between censuses |
+| `demography.ts` | census | DemographyRecord per lineage; patch occupancy comparison and ecological events |
+| `interactions.ts` | physiology (facilitation, mycorrhizas), mortality (pathogens), recruitment (seed predation), fields (inoculum) | Optional interaction modules, strengths in `params.interactions` |
+| `animals.ts` | `animals` phase | Animal agents (state.animals); own random stream `animals` |
+| `ledger.ts` | physiology, `kill`, disturbance, hydrology and soil phases, statistics | Yearly C, water, N and P fluxes and pools (`state.ledger`), closure residuals |
+| `sandbox.ts` | commands phase | Trait-shifted founders and new named lineages |
+
+The protected baseline (`state.baseline`) is written once by `createSimulation`. The UI's
+Experiment tab runs it in a second engine client (worker, else main thread) with the new
+`runTo(tick)` target and compares the two views. Two random streams were added (`animals`,
+`interactions`); existing streams are unchanged, but draws added inside existing phases (life-history
+switches, runners, pathogen attribution) change results relative to 0.4, so the simulation version
+is 0.5.0 and the save schema 3.
 
 ## Engine in a Web Worker (stage 4.1)
 

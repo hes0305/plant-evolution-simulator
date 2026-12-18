@@ -264,6 +264,22 @@ export interface Reproduction {
   chillDays: number;
   /** Male gametophytes: day of maturity reached. */
   reproductiveEvents: number;
+  // ---- Stage 5: realized life history ----
+  /** Distinct calendar years in which this individual reproduced sexually (released spores, pollen or seeds, or set embryos). */
+  seasonsReproduced: number;
+  /** Last calendar year (0-based) with sexual reproduction; -1 if never. */
+  lastReproYear: number;
+  /** Tick of first sexual reproduction; -1 if never. */
+  firstReproTick: Tick;
+  /** Offspring produced: sexual (seeds, zygotes; spore and pollen releases count as one event each) and clonal (ramets, gemmae). */
+  sexualEvents: number;
+  clonalOffspring: number;
+  /** Biennial habit (heritable switch, annual herb): flowering deferred to the year after germination. */
+  deferFlowering: boolean;
+  /** Days of cold (<5 degC) experienced as a rosette, for vernalization. */
+  vernalDays: number;
+  /** Tick at which a seed or dormant propagule germinated (establishment); -1 if born free-living. Life-history ages count from here. */
+  establishedTick: Tick;
 }
 
 export type OriginEvent = 'founder' | 'syngamy' | 'selfing' | 'spore' | 'clonal';
@@ -365,6 +381,61 @@ export interface LineageRecord {
   intervalSum_d: number;
   intervalCount: number;
   maxGenerationIndex: number;
+  /** Realized life history, from individuals that died (stage 5). */
+  lifeHistory: LifeHistoryStats;
+}
+
+/**
+ * Realized life-history outcomes of a lineage, accumulated at each death of an individual of the
+ * dominant (free-living, longest) phase that reproduced sexually. Strategies are measured, not
+ * assigned: an "annual" lineage is one whose reproducers mostly live less than a year and reproduce
+ * once (stage 5).
+ */
+export interface LifeHistoryStats {
+  /** Deaths of individuals that had reproduced sexually. */
+  reproducerDeaths: number;
+  /** ...of which reproduced in one season only (semelparous) or in several (iteroparous). */
+  semelparous: number;
+  iteroparous: number;
+  /** Of the reproducers: established and reproduced once in the same calendar year, living at most 365 d (annual); reproduced once, in the calendar year after establishment (biennial). */
+  annual: number;
+  biennial: number;
+  reproSeasonsSum: number;
+  ageAtFirstReproSum_d: number;
+  lifespanSum_d: number;
+  /** Deaths of dominant-phase individuals that never reproduced. */
+  nonReproducerDeaths: number;
+  /** Offspring born by sexual reproduction (zygotes, seeds, spores germinated) and by clonal reproduction (ramets, gemmae). */
+  sexualBirths: number;
+  clonalBirths: number;
+}
+
+/** Demography of one lineage over one census interval (stage 5). */
+export interface DemographyRecord {
+  /** Free-living individuals (not seeds) at the census, and births/deaths since the last census. */
+  n: number;
+  births: number;
+  recruits: number;
+  deaths: number;
+  /** Individuals that reproduced sexually for the first time this calendar year during the interval. */
+  reproducers: number;
+  /** Patches newly occupied (colonized) and newly vacated (local extinction) since the last census. */
+  colonized: number;
+  vacated: number;
+  /** Seeds in the soil bank and propagule units (spores, gemmae) in banks. */
+  seedBank: number;
+  propaguleBank: number;
+  /** Mean age of seeds in the bank (d). */
+  seedBankAge_d: number;
+  /** Habitat patches occupied (free-living individuals or seeds present) and their ids. */
+  patches: number[];
+  /** Of those, patches held only by seeds in the soil bank (no free-living plant). */
+  bankOnlyPatches: number;
+  /** Genets (distinct genetic individuals) and ramets (free-living modules). */
+  genets: number;
+  ramets: number;
+  /** Ratio n / n at the previous census (null at the first). */
+  lambda: number | null;
 }
 
 export interface CensusRecord {
@@ -378,6 +449,10 @@ export interface CensusRecord {
   genetics?: Record<number, import('../speciation/popgen').PopGenRecord>;
   /** Realized niche by lineage id: environment at occupied cells (see ecology/niche.ts). */
   niches?: Record<number, import('../ecology/niche').RealizedNiche>;
+  /** Demography, banks and patch occupancy by lineage id (stage 5). */
+  demography?: Record<number, DemographyRecord>;
+  /** Animal agents by species (stage 5). */
+  animals?: Record<string, number>;
 }
 
 /** Soil and terrain layers the editor can paint. */
@@ -390,7 +465,9 @@ export type DisturbanceKind = 'fire' | 'clear' | 'flood' | 'erode';
 
 /** User commands. Queued, applied at the start of the next tick and logged, so runs replay exactly. */
 export type Command =
-  | { tick: Tick; type: 'introduce'; templateId: TemplateId; cell: CellIndex; count: number }
+  | { tick: Tick; type: 'introduce'; templateId: TemplateId; cell: CellIndex; count: number;
+      /** Stage 5: edited genomes (trait -> shift in standardized units) and a separate, named lineage for controlled comparisons. */
+      traitShift?: Record<string, number>; newLineage?: string }
   | { tick: Tick; type: 'editCells'; cells: CellIndex[]; layer: EditableLayer; mode: 'set' | 'add'; value: number }
   | { tick: Tick; type: 'setWater'; cells: CellIndex[]; water: number }
   | { tick: Tick; type: 'setBarrier'; cells: CellIndex[]; value: 0 | 1 }
@@ -427,4 +504,56 @@ export interface SimState {
   commandLog: Command[];
   /** Observed climate by simulated year (the current year is accumulating). */
   climateLog: ClimateYear[];
+  // ---- Stage 5 ----
+  /** Animal agents (pollinators, grazers, seed-dispersing frugivores). */
+  animals: Animal[];
+  /** Ecosystem budgets by simulated year (carbon, water, nitrogen, phosphorus). */
+  ledger: LedgerYear[];
+  /** Habitat patches each lineage occupied at the last census (for colonization and local-extinction events). */
+  occupancy: Record<number, number[]>;
+  /** Births, recruits and deaths per lineage since the last census. */
+  demoCounts: Record<number, { births: number; recruits: number; deaths: number; reproducers: number }>;
+  /** The unmodified starting point of this experiment, kept for controlled comparisons. */
+  baseline: BaselineSpec;
+}
+
+/** Seed, scenario and parameters at creation, before any edit. Never changed by commands. */
+export interface BaselineSpec {
+  seed: string;
+  scenario: import('./params').ScenarioSettings;
+  params: import('./params').SimParams;
+  templateParams: Record<TemplateId, Record<string, number>>;
+}
+
+export type AnimalSpecies = 'pollinator' | 'grazer' | 'frugivore';
+
+/**
+ * An animal agent [A]. Animals have an energy budget (kJ), move between cells, feed on plants,
+ * reproduce when well fed and die when starved or old. They exist to carry plant interactions
+ * (pollination, herbivory, seed dispersal and predation); the evolutionary focus stays on plants.
+ */
+export interface Animal {
+  id: Id;
+  species: AnimalSpecies;
+  cell: CellIndex;
+  energy_kJ: number;
+  bornTick: Tick;
+  /** Days active (not in diapause or torpor); age limits count these. */
+  activeDays: number;
+  /** Seeds carried in the gut (frugivores): ids of seed individuals in transit and ticks eaten. */
+  gut: { seedId: Id; eatenTick: Tick }[];
+}
+
+/** One year of ecosystem budgets [A]. Units: g m-2 of the whole map (mean over cells) per year; water in mm. */
+export interface LedgerYear {
+  year: number;
+  days: number;
+  carbon: { gpp: number; autoResp: number; growthResp: number; litterfall: number; overstoryLitter: number; heteroResp: number; fire: number; grazed: number; propagules: number };
+  water: { precip: number; interception: number; evapotranspiration: number; runoffOut: number; percolation: number; seepage: number; storageChange: number };
+  nitrogen: { deposition: number; uptake: number; returned: number; mineralized: number; leached: number; fire: number; unmet: number };
+  phosphorus: { weathering: number; uptake: number; returned: number; mineralized: number; leached: number; fire: number; unmet: number };
+  /** Pools at the start of the year (the previous year's end), for budget closure. */
+  startPools: LedgerYear['pools'] | null;
+  /** Pools at the end of the year (g m-2 or mm). */
+  pools: { plantC: number; litterC: number; soilOrganicC: number; soilWater: number; surfaceWater: number; availableN: number; availableP: number };
 }

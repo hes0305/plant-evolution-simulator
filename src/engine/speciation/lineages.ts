@@ -9,12 +9,13 @@
  */
 import type { Individual, LineageRecord, SimState, TemplateId } from '../core/types';
 import { logEvent } from '../core/events';
+import { emptyLifeHistory } from '../ecology/lifeHistory';
 
 export function createLineage(state: SimState, templateId: TemplateId, name: string, sporophytePloidy = 2): LineageRecord {
   if (sporophytePloidy < 2 || sporophytePloidy % 2 !== 0) throw new Error('sporophyte ploidy must be even and >= 2');
   const rec: LineageRecord = {
     id: state.nextId++, templateId, name, sporophytePloidy, founderTick: state.tick, extinctTick: null,
-    zygotes: 0, intervalSum_d: 0, intervalCount: 0, maxGenerationIndex: 0,
+    zygotes: 0, intervalSum_d: 0, intervalCount: 0, maxGenerationIndex: 0, lifeHistory: emptyLifeHistory(),
   };
   state.lineages.push(rec);
   return rec;

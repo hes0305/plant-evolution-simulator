@@ -1,4 +1,4 @@
-# Plant Evolution Simulator — stage 4.1: environment and niches, offline
+# Plant Evolution Simulator — stage 5: life histories, ecology and ecosystem cycles
 
 An individual-based, spatially explicit plant life-cycle simulator that runs in a modern browser,
 with no server, account or API key. Stage 1 of the roadmap in the design spec
@@ -14,7 +14,13 @@ daily water balance with flooding; climate (long-term statistics, trends, drough
 kept separate from daily weather; canopy light; fire, grazing, trampling, flooding and erosion;
 and heritable tolerance curves so each individual's performance comes from many factors (see
 docs/biological-model.md §4). The World tab lets you inspect and edit every layer, and eight
-presets build contrasting landscapes.
+presets build contrasting landscapes. Stage 4.1 moved the engine into a Web Worker and made the app
+work offline. Stage 5 (0.5.0) adds measured and heritable life histories (annual, biennial,
+perennial, semel- and iteroparous, clonal), seed and spore banks, demography and metapopulation
+events, optional interaction modules (facilitation, pathogens, seed predation, mycorrhizas,
+decomposers), optional animal agents (bees, grazers, seed-dispersing birds), yearly carbon, water,
+nitrogen and phosphorus budgets, and sandbox tools: edited introductions, a protected baseline and
+experiment comparison (Ecology and Experiment tabs; docs/biological-model.md §10).
 
 ## Run it locally
 
@@ -30,7 +36,7 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs all 130 unit tests once (about 90 s). |
+| `npm test` | Runs all 149 unit tests once (about 100 s). |
 | `npm run typecheck` | TypeScript type check of the app and tests. |
 | `npm run build` | Type-checks, then builds a static site into `dist/`. |
 | `npm run preview` | Serves the built `dist/` at http://localhost:4173. |

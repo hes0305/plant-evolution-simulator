@@ -160,6 +160,8 @@ describe('lycophytes', () => {
   it('clubmoss: spores germinate only where a mycorrhizal fungus is present; with no fungus there is no gametophyte', () => {
     const s = world('clubmoss-nofungus', [{ templateId: 'clubmoss', count: 14, region: ALL }]);
     s.world.layers.mycorrhiza.fill(0);
+    // Static fungus field: without the stage-5 feedback the hosts cannot rebuild the inoculum.
+    s.params.interactions.mycorrhizalFeedback = 0;
     runTicks(s, 365 * 2);
     expect(counter(s, 'released:clubmoss:spore')).toBeGreaterThan(0);
     expect(counter(s, 'germinationBlockedNoFungus:clubmoss')).toBeGreaterThan(0);

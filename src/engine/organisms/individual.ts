@@ -6,8 +6,10 @@ import type { Ctx } from '../core/context';
 import type { Genome, Individual, OriginEvent, TemplateId } from '../core/types';
 import { count } from '../core/events';
 import { expressTraits, ploidyOf } from '../genetics/genome';
+import { ledgerNow, mapArea, CN_PLANT, CP_PLANT } from '../ecology/ledger';
 import { initialDev, defaultComposition, hasRoots, DEFAULT_LEAF, DEFAULT_RHIZOID } from '../ecology/development';
 import type { StageDef, TransitionAction } from '../lifecycles/types';
+import { noteBirth, noteDeath, noteRecruit } from '../ecology/lifeHistory';
 
 const HISTORY_LIMIT = 24;
 
@@ -99,6 +101,13 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
       ovules: [],
       chillDays: 0,
       reproductiveEvents: 0,
+      seasonsReproduced: 0,
+      lastReproYear: -1,
+      firstReproTick: -1,
+      sexualEvents: 0,
+      clonalOffspring: 0,
+      deferFlowering: false,
+      vernalDays: 0, establishedTick: -1,
     },
     generationIndex: n.generationIndex,
     lineageZygoteTick: n.lineageZygoteTick,
@@ -120,6 +129,7 @@ export function createIndividual(ctx: Ctx, n: NewIndividual): Individual {
     ctx.counts.set(n.cell, cc);
   }
   count(state, `born:${n.templateId}:${n.stage}`);
+  if (n.via !== 'founder') noteBirth(ctx, ind, sd.lifestyle === 'freeLiving');
   return ind;
 }
 
@@ -170,6 +180,7 @@ export function setStage(ctx: Ctx, ind: Individual, to: string, action: Transiti
   ind.activeDays = 0;
   pushHistory(ind, ctx.state.tick, `${action}: ${from.label} -> ${sd.label}`);
   count(ctx.state, `stage:${ind.templateId}:${to}`);
+  if (action === 'germinate') noteRecruit(ctx, ind);
   // A change of lifestyle (seed -> seedling, attached -> free-living) starts a new body plan.
   if (from.lifestyle !== sd.lifestyle) Object.assign(ind.size, defaultComposition(ind, sd));
   updateSize(ctx, ind);
@@ -185,8 +196,18 @@ export function kill(ctx: Ctx, ind: Individual, cause: string): void {
   pushHistory(ind, ctx.state.tick, `died: ${cause}`);
   // Dead tissue becomes litter (fuel and future soil organic matter).
   const world = ctx.state.world;
-  if (ind.size.biomass_gC > 0) world.layers.litter_gC_m2[ind.cell] = (Math.round((world.layers.litter_gC_m2[ind.cell] + ind.size.biomass_gC / (world.cellSize_m ** 2)) * 1e4) / 1e4 || 0);
+  // Stage 5: labile and stored carbon die with the tissue and enter the litter too.
+  const deadC = ind.size.biomass_gC + Math.max(0, ind.resources.carbon_gC) + Math.max(0, ind.resources.storage_gC);
+  if (deadC > 0) {
+    world.layers.litter_gC_m2[ind.cell] = (Math.round((world.layers.litter_gC_m2[ind.cell] + deadC / (world.cellSize_m ** 2)) * 1e4) / 1e4 || 0);
+    const y = ledgerNow(ctx.state);
+    y.carbon.litterfall += deadC / mapArea(ctx.state);
+    y.nitrogen.returned += deadC / CN_PLANT / mapArea(ctx.state);
+    y.phosphorus.returned += deadC / CP_PLANT / mapArea(ctx.state);
+  }
   count(ctx.state, `death:${ind.templateId}:${cause}`);
+  const sdDead = stageDef(ctx, ind);
+  noteDeath(ctx, ind, sdDead.lifestyle === 'freeLiving', sdDead.lifestyle === 'freeLiving' && sdDead.phase === tplDominant(ctx, ind));
   if (ind.hostId !== null) {
     const host = ctx.byId.get(ind.hostId);
     if (host) host.reproduction.attachedCount = Math.max(0, host.reproduction.attachedCount - 1);
@@ -211,4 +232,8 @@ export function freeSlots(ctx: Ctx, cell: number, slot: 'small' | 'large' | 'see
   const total = ctx.state.individuals.length + ctx.births.length;
   if (total >= p.maxIndividuals) return 0;
   return Math.max(0, cap - used);
+}
+
+function tplDominant(ctx: Ctx, ind: Individual): string {
+  return ctx.templates[ind.templateId].dominantPhase;
 }

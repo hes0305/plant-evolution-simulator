@@ -113,12 +113,12 @@ export function useSimulation(initialSeed: string) {
   const stepOnce = useCallback(() => { setBusy(false); setMode('paused'); c().step(); }, []);
   const advanceSeason = useCallback(() => { setBusy(true); c().runTo('season'); if (modeRef.current === 'idle') setMode('paused'); }, []);
   const advanceYear = useCallback(() => { setBusy(true); c().runTo('year'); if (modeRef.current === 'idle') setMode('paused'); }, []);
-  const reset = useCallback((seed: string, scenario?: ScenarioSettings, params?: SimParams) => {
+  const reset = useCallback((seed: string, scenario?: ScenarioSettings, params?: SimParams, templateParams?: SimState['templateParams']) => {
     // Reset keeps the current world's scenario and parameters unless new ones are given (presets).
     const cur = c().view;
     c().pause();
     setBusy(false);
-    c().setState(createSimulation({ seed, scenario: scenario ?? cur.scenario, params: params ?? (scenario ? undefined : cur.params) }));
+    c().setState(createSimulation({ seed, scenario: scenario ?? cur.scenario, params: params ?? (scenario ? undefined : cur.params), templateParams: templateParams ?? (scenario ? undefined : cur.templateParams) }));
     setMode('idle');
   }, []);
   const replaceState = useCallback((st: SimState) => {

@@ -19,8 +19,13 @@
  * Trade-offs: allocation fractions sum to 1; the physiology QTLs are pleiotropic with opposing
  * effects (e.g. photosynthesis raises respiration; drought tolerance lowers photosynthesis); defense
  * and storage cost carbon; reproduction draws on the same carbon pool.
- * Simplified: one nutrient pool (nitrogen-like), no explicit plant water balance (soil moisture
- * sets a water factor), no root competition beyond the shared cell nutrient pool.
+ *  6. Stage 5: the same uptake removes nitrogen (tissue C:N 40) and phosphorus (C:P 400) from the
+ *     cell's N and P pools (ledger.ts), so growth draws soils down and the fertility index follows;
+ *     carbon fluxes (GPP, respiration, construction cost, turnover) are added to the year's ledger.
+ *     Facilitation, mycorrhizal benefit and pathogen load modify acquisition (interactions.ts).
+ * Simplified: the uptake factor reads one combined nutrient index (fertility from N, P, K, Ca, Mg),
+ * no explicit plant water balance (soil moisture sets a water factor), no root competition beyond
+ * the shared cell nutrient pool.
  */
 import type { Ctx } from '../core/context';
 import type { Individual } from '../core/types';
@@ -28,6 +33,8 @@ import { stageDef, updateSize } from '../organisms/individual';
 import { soilMoistureFraction } from '../environment/world';
 import { signalsFor, stepDevelopment, mod, allocation, hasRoots, DEFAULT_ROOT, DEFAULT_RHIZOID } from './development';
 import { edaphicFactors, lightHalfSat } from './niche';
+import { ledgerNow, mapArea, CN_PLANT, CP_PLANT, N_REF_G, P_REF_G } from './ledger';
+import { interactionEffects } from './interactions';
 
 export function tempResponse(t: number, base: number, opt: number, max = 35): number {
   if (t <= base || t >= max) return 0;
@@ -73,6 +80,8 @@ export function physiologyPhase(ctx: Ctx): void {
   const cellArea = state.world.cellSize_m ** 2;
   const chillReset = ctx.cal.dayOfYear === 182;
   const floodDays = state.params.floodToleranceDays;
+  const area = mapArea(state);
+  let gppSum = 0, respSum = 0, growthRespSum = 0, litterSum = 0, nUp = 0, pUp = 0, nUnmet = 0, pUnmet = 0;
 
   for (const [cell, members] of ctx.byCell) {
     const moist = soilMoistureFraction(state.world, cell);
@@ -88,7 +97,9 @@ export function physiologyPhase(ctx: Ctx): void {
       if (sd.lifestyle === 'seed') {
         // Dormant seeds respire from their reserves; their network still reads temperature, water and chilling.
         m.health.dormant = true;
-        m.resources.carbon_gC = Math.max(0, r7(m.resources.carbon_gC - m.size.biomass_gC * sd.physiology.resp_d * 0.1));
+        const seedResp = Math.min(Math.max(0, m.resources.carbon_gC), m.size.biomass_gC * sd.physiology.resp_d * 0.1);
+        respSum += seedResp;
+        m.resources.carbon_gC = Math.max(0, r7(m.resources.carbon_gC - seedResp));
         if ((state.tick + m.id) % GRN_SEED_INTERVAL_D === 0) stepDevelopment(m, signalsFor(ctx, m, sd, { moisture: moist, hydrated: false, lightRel: 0.5, nutrientStatus: 0.5 }));
         continue;
       }
@@ -101,6 +112,7 @@ export function physiologyPhase(ctx: Ctx): void {
     let laiAbove = 0;
     let nutrientDraw = 0;
     let litterIn = 0;
+    let cellN = 0, cellP = 0;
 
     for (const ind of byHeight) {
       const sd = stageDef(ctx, ind);
@@ -124,8 +136,11 @@ export function physiologyPhase(ctx: Ctx): void {
         waterF = Math.max(0, Math.min(1, (moist - wilt) / Math.max(0.05, 0.5 - wilt)));
       }
 
+      // Biotic interactions (stage 5): nurse-plant facilitation, mycorrhizal benefit and cost.
+      const fx = sd.lifestyle === 'freeLiving' ? interactionEffects(ctx, ind, sd, rooted, laiAbove) : null;
+      if (fx && !sd.poikilohydric) waterF = Math.min(1, waterF + fx.waterBonus * (1 - waterF));
       // Nutrients: dependants (attached, endosporic) are supplied by host or spore reserves.
-      const nF = sd.lifestyle === 'freeLiving' ? nutrientFactor(ctx, ind, rooted) : 1;
+      const nF = sd.lifestyle === 'freeLiving' ? Math.min(1, nutrientFactor(ctx, ind, rooted) * (fx ? fx.nutrientMult : 1)) : 1;
       ind.resources.nutrientStatus = (Math.round(nF * 1e4) / 1e4 || 0);
 
       // Regulatory network.
@@ -165,8 +180,12 @@ export function physiologyPhase(ctx: Ctx): void {
         gain = ind.size.biomass_gC * ph.maxGain_gC_m2_d * L.mycorrhiza[ind.cell] * tF * photoF;
       }
       const respF = Math.exp(0.12 * (t.respiration ?? 0)) * (1 + 0.05 * Math.max(0, t.defense ?? 0));
-      const resp = ind.size.biomass_gC * ph.resp_d * respF * q10 * (dormant ? 0.1 : 1);
+      let resp = ind.size.biomass_gC * ph.resp_d * respF * q10 * (dormant ? 0.1 : 1);
+      // Mycorrhizal partners take a share of fixed carbon [E: typically a few to 20% of NPP].
+      if (fx && fx.carbonCost > 0) resp += gain * fx.carbonCost;
       ind.resources.carbon_gC += gain - resp;
+      gppSum += gain;
+      respSum += resp;
 
       // Attached sporophytes draw from their host.
       if (sd.lifestyle === 'attached' && ind.hostId !== null) {
@@ -187,13 +206,18 @@ export function physiologyPhase(ctx: Ctx): void {
         const dB = 0.75 * (invest - toStore);
         ind.resources.carbon_gC -= invest;
         ind.resources.storage_gC += 0.9 * toStore;
+        growthRespSum += invest - dB - 0.9 * toStore;
         if (dB > 0) {
           const [ra, la] = allocation(ind, sd);
           const B = ind.size.biomass_gC;
           ind.size.rootFraction = (Math.round((ind.size.rootFraction * B + ra * dB) / (B + dB) * 1e4) / 1e4 || 0);
           ind.size.leafFraction = (Math.round((ind.size.leafFraction * B + la * dB) / (B + dB) * 1e4) / 1e4 || 0);
           ind.size.biomass_gC = B + dB;
-          if (sd.lifestyle === 'freeLiving') nutrientDraw += dB * NUTRIENT_PER_GC;
+          if (sd.lifestyle === 'freeLiving') {
+            nutrientDraw += dB * NUTRIENT_PER_GC;
+            cellN += dB / CN_PLANT;
+            cellP += dB / CP_PLANT;
+          }
         }
       }
       if (sd.lifestyle === 'freeLiving') { const lost = ind.size.biomass_gC * TURNOVER_D; ind.size.biomass_gC -= lost; litterIn += lost; }
@@ -208,10 +232,11 @@ export function physiologyPhase(ctx: Ctx): void {
         ind.resources.carbon_gC = 0;
         if (severe && !dormant) ind.health.stress = Math.min(1, ind.health.stress + 0.005);
       }
-      // Storage ceilings: labile carbon <= biomass; reserves <= half the biomass.
+      // Storage ceilings: labile carbon <= biomass; reserves <= half the biomass. Carbon above the
+      // ceilings is respired (overflow respiration [A]) and booked as plant respiration.
       if (sd.lifestyle !== 'endosporic' && sd.lifestyle !== 'seed') {
-        if (ind.resources.carbon_gC > ind.size.biomass_gC) ind.resources.carbon_gC = ind.size.biomass_gC;
-        if (ind.resources.storage_gC > 0.5 * ind.size.biomass_gC) ind.resources.storage_gC = 0.5 * ind.size.biomass_gC;
+        if (ind.resources.carbon_gC > ind.size.biomass_gC) { respSum += ind.resources.carbon_gC - ind.size.biomass_gC; ind.resources.carbon_gC = ind.size.biomass_gC; }
+        if (ind.resources.storage_gC > 0.5 * ind.size.biomass_gC) { respSum += ind.resources.storage_gC - 0.5 * ind.size.biomass_gC; ind.resources.storage_gC = 0.5 * ind.size.biomass_gC; }
       }
 
       if (!dormant && tF > 0) ind.activeDays++;
@@ -223,8 +248,29 @@ export function physiologyPhase(ctx: Ctx): void {
       updateSize(ctx, ind);
     }
     if (litterIn > 0) L.litter_gC_m2[cell] = (Math.round((L.litter_gC_m2[cell] + litterIn / cellArea) * 1e4) / 1e4 || 0);
+    litterSum += litterIn;
     if (nutrientDraw > 0) L.soilNutrients[cell] = Math.max(0, (Math.round((L.soilNutrients[cell] - nutrientDraw / cellArea) * 1e5) / 1e5 || 0));
+    if (cellN > 0 || cellP > 0) {
+      // N and P taken up leave the cell's available pools (indices; floor 0.01). Demand beyond the
+      // pool is recorded as unmet (the growth already happened through the combined index) [A].
+      const wantN = cellN / cellArea / N_REF_G, wantP = cellP / cellArea / P_REF_G;
+      const gotN = Math.min(wantN, Math.max(0, L.nitrogen[cell] - 0.01));
+      const gotP = Math.min(wantP, Math.max(0, L.phosphorus[cell] - 0.01));
+      L.nitrogen[cell] -= gotN;
+      L.phosphorus[cell] -= gotP;
+      nUp += gotN * N_REF_G * cellArea; nUnmet += (wantN - gotN) * N_REF_G * cellArea;
+      pUp += gotP * P_REF_G * cellArea; pUnmet += (wantP - gotP) * P_REF_G * cellArea;
+    }
   }
+  const y = ledgerNow(state);
+  y.carbon.gpp += gppSum / area;
+  y.carbon.autoResp += respSum / area;
+  y.carbon.growthResp += growthRespSum / area;
+  y.carbon.litterfall += litterSum / area;
+  y.nitrogen.uptake += nUp / area;
+  y.nitrogen.unmet += nUnmet / area;
+  y.phosphorus.uptake += pUp / area;
+  y.phosphorus.unmet += pUnmet / area;
 }
 
 /** Light phase: total leaf area per cell (m2), used by the renderer and by stage guards. */

@@ -8,6 +8,7 @@
 import type { Ctx } from '../core/context';
 import type { Command, EditableLayer, PatchKind } from '../core/types';
 import { SUBSTRATE, WATER } from '../core/types';
+import { seedAnimals } from '../ecology/animals';
 import { logEvent } from '../core/events';
 import { computeMicroclimate, computeTopography } from './terrain';
 import { deriveSoil, PARENT_MATERIALS } from './geology';
@@ -157,6 +158,8 @@ export const PARAM_LIMITS: Record<string, [number, number]> = {
   'climate.rainShape': [0.1, 5], 'climate.rainScale_mm': [0.1, 100], 'climate.tempLag_d': [0, 90],
   fireIgnitionsPerYear: [0, 50], fireSpread: [0, 1], soilTimeAcceleration: [0, 1000], soilStep_d: [1, 365], maxIndividuals: [100, 50000],
   censusInterval: [1, 365],
+  'interactions.facilitation': [0, 3], 'interactions.pathogens': [0, 3], 'interactions.seedPredation': [0, 3], 'interactions.mycorrhizalFeedback': [0, 3], 'interactions.decomposers': [0, 5],
+  'animals.pollinators': [0, 500], 'animals.grazers': [0, 200], 'animals.frugivores': [0, 200], nDeposition_gN_m2_yr: [0, 10],
 };
 
 export function setParam(ctx: Ctx, path: string, value: number | boolean): void {
@@ -180,6 +183,12 @@ export function setParam(ctx: Ctx, path: string, value: number | boolean): void 
     s.world.latitude_deg = Math.max(-80, Math.min(80, value));
     s.scenario.latitude_deg = s.world.latitude_deg;
     computeMicroclimate(s.world, s.params.climate);
+    ok = true;
+  } else if ((parts[0] === 'interactions' || parts[0] === 'animals') && parts.length === 2 && parts[1] in s.params[parts[0]] && typeof value === 'number') {
+    const grp = s.params[parts[0]] as unknown as Record<string, number>;
+    grp[parts[1]] = parts[0] === 'animals' ? Math.round(value) : value;
+    // Raising an animal number releases the extra animals now (lowering it lets numbers fall naturally).
+    if (parts[0] === 'animals') seedAnimals(ctx);
     ok = true;
   } else if (parts.length === 1 && parts[0] in s.params) {
     const p = s.params as unknown as Record<string, unknown>;

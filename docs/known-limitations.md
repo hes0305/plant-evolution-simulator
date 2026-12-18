@@ -102,6 +102,29 @@
   hornwort declines (no disturbance to open new ground) and the clubmoss is more prolific than its
   slow biology suggests; neither is a prediction.
 
+### Life histories, ecology and ecosystem cycles (stage 5)
+
+* Only the annual herb has heritable biennial and perennial switches; other templates' life
+  histories are fixed by their templates, though their realized strategies are still measured.
+  No template can evolve clonality from scratch: runners exist only where a template has them.
+* Ramets are independent at once (no clonal integration or resource sharing).
+* Interaction strengths are model choices, not fitted to data. Facilitation acts only on water
+  stress; pathogens are host-template specific, not species-pair specific, and do not evolve;
+  seed predators are an implicit pressure, not agents (except birds).
+* Animal agents do not evolve and have one species each; their parameters (energy, costs) are
+  order-of-magnitude choices. Grazers can boom and crash; open immigration keeps re-seeding them.
+  The bee and bird food from outside the model (background diet, diapause) is an abstraction.
+* Budgets: litter N and P are not separate pools (implied by C:N 40, C:P 400); available N and P are
+  single pools per cell; there is no nitrification, N fixation or denitrification as separate
+  processes. Soil organic matter declines slowly in the default world (about 0.5% a year) because
+  simulated vegetation is sparse. Carbon closure residuals of about 1 to 3 gC m⁻² per year remain,
+  mainly from founders and germinating propagules that start with carbon not booked as a flux.
+* The comparison with the baseline reruns the baseline from scratch, which takes as long as the
+  original run took (minutes for long runs on a phone).
+* Events are detected with display thresholds; an annual's winter die-back is not an extinction
+  while seeds remain, but other strongly seasonal lineages can still produce colonization and
+  local-extinction events every year.
+
 ## Engineering
 
 * The engine runs in a Web Worker, so the page stays responsive, but the simulation itself is no
@@ -121,7 +144,7 @@
 * Dead individuals are not kept, so pedigrees exist only through living individuals' parent ids and
   lineage statistics. A full pedigree store is needed for Prompt 8.
 * World editing works through logged commands (replayable), and parameters can be edited in the
-  Model and World tabs. Charts and the lineage network view are not built yet (Prompts 6 and 9).
+  Model and World tabs. Charts and the lineage network view are not built yet (Prompt 9).
 * Save files from a different simulator version load with a warning; there are no schema migrations.
-  Saves from 0.3.0 (schema 1) lack the stage 4 layers; loading one is refused with a message. Start a new world.
+  Saves from 0.4.x (schema 2) and earlier lack the stage 5 state; loading one is refused with a message. Start a new world.
 * Undo for map edits is not implemented; reset the world or reload a save instead.

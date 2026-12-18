@@ -6,12 +6,14 @@
  */
 import type { Ctx } from '../core/context';
 import { count } from '../core/events';
+import { seedPredation } from '../ecology/interactions';
 
 const SPORE_BANK_DECAY_PER_YEAR = 0.5;
 const POLLEN_VIABILITY_D = 10;
 
 export function recruitmentPhase(ctx: Ctx): void {
   const state = ctx.state;
+  seedPredation(ctx);
   const rng = ctx.rng('establishment');
   const dailyByTemplate = new Map<string, number>();
   const daily = (id: keyof typeof ctx.templates) => {

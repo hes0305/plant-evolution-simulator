@@ -1,4 +1,58 @@
-# Test report — stage 4.1: engine in a Web Worker, offline cache (app 0.4.1, simulation 0.4.0)
+# Test report — stage 5: life histories, ecology and ecosystem cycles (app and simulation 0.5.0)
+
+Date: 2026-12-18. Environment: Linux, Node.js 22.23, Chrome (headless) for the browser check.
+Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.1.
+
+## Commands run and results
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` (`tsc -b`) | No errors. |
+| `npm test` | **149 passed, 0 failed**, 12 files. Two older tests were updated: the pipeline order now includes the `animals` phase, and the "no fungus" clubmoss test turns the new mycorrhizal feedback off (with it on, host plants rebuild the inoculum, which is the intended behaviour and is tested separately). |
+| `npm run build` | Built `dist/` (JS 666 kB with the inlined worker, 208 kB gzipped). |
+| `YEARS=10 npm run demo` | Default world 10 years in 242 s (Node), hash `93ed006dd459e4f8`; animal world 4 years, hash `784196392e3a3ef6`. Excerpts below. |
+| Headless Chrome on the built app (desktop 1500 × 1000 and phone 412 × 915) | Ecology and Experiment tabs, animal release, edited introduction, baseline comparison and event filter work; no console errors. |
+
+## Stage 5 tests (`tests/ecology.test.ts`, 19 tests)
+
+| Area | Test |
+| --- | --- |
+| Life histories | Default annual herbs: > 80% semelparous, > 60% annual. Vernalization +4: seedlings defer flowering, rosettes form, biennials are recorded. Perennation +4: plants survive seed release and breed again. Perennial-herb runners: clonal births, ramets share their mother's genet, genets < ramets. |
+| Banks and demography | Late in year 2 the annual herb holds a seed bank with mean age > 0 and keeps patches through seeds; the fern's spore bank is counted; births add up and never exceed seed counts. Colonization or local-extinction events appear in a two-lineage world. |
+| Interactions | Pathogens kill conifer seedlings only when on; seed predation only when on; facilitation helps only small plants under cover; mycorrhizas raise uptake at a carbon cost, and the cost is 0 when the module is off; inoculum builds up under hosts. |
+| Animals | Bees exist as set, pollination happens, bees die and keep energy within bounds; birds disperse and destroy fleshy-fruited seeds; grazers eat (carbon leaves through herbivores) and starve with no food. |
+| Budgets | Each full year closes: carbon within 5% of throughput + 2 g, water within 2% of rain + 2 mm, N and P within 5% of inputs (+ 0.2 or 0.1 g), with fire and grazers on. With no plants, GPP is 0 while decomposers still respire litter (energy enters only by photosynthesis). Plant growth books N and P uptake. |
+| Sandbox | Genome edits shift the requested trait by 0.8 to 1.2 per unit; an edited, named lineage is founded beside the resident one with a higher trait mean; nested parameters and animal release apply; the baseline is unchanged after edits and rebuilds the same hash as a fresh world; runs with animals and interactions are reproducible from the seed; animals are off by default. |
+
+## Demo excerpts (`YEARS=10 npm run demo`, seed demo-1)
+
+Default world, end of year 10 (life histories measured from deaths):
+
+* Annual herb: N 2 in winter, seed bank 115 in 10 patches; "mostly annual, semelparous" (376 reproducers, 96% semelparous, mean lifespan 201 d).
+* Perennial herb: N 1743, seed bank 4526, 14 patches, 1642 genets / 1743 ramets; "perennial, mixed semel- and iteroparity".
+* Events in the rolling log: 97 colonizations, 111 local extinctions, 13 recruitment pulses, 21 blooms, 1 crash (cumulative 196 colonizations, 121 local extinctions).
+* Budgets: GPP rises from 16 to 100 gC m⁻² yr⁻¹ as vegetation fills in; decomposers 73 to 123; N mineralized about 4 g m⁻² yr⁻¹, leached about 4 to 5; yearly closure residuals C 0.7 to 2.9 gC m⁻², water −0.04 to −0.7 mm, N and P 0.
+
+Animal world (80 bees, 6 grazers, 12 birds at the start), 4 years: bees persist (47, 8, 8, 22 at year
+ends); grazers boom and crash (137 born, 132 starved, 28 immigrants); birds dispersed 777 seeds; the
+perennial herb was held to 78 ramets (25 genets) by grazing, against 1743 without animals at year
+10, so herbivory changes the community rather than following a script.
+
+## Browser check (built app, headless Chrome)
+
+| Check | Observed |
+| --- | --- |
+| Ecology tab after a year | 27 table rows (lineages and budgets); budget closure C 2.19, W −0.68, N 0, P 0 |
+| Release bees | Typing a number in the bee row released them at once ("Now" column) |
+| Edited introduction | "Queued 3 Fern founder(s) for the next tick as lineage "Tough fern" with edited genomes"; the lineage appears in the Ecology table as "Tough fern (waterUse +2)" |
+| Baseline comparison | Baseline rebuilt in a second worker and run to the same day; ferns 112 in the baseline against 115 in the run (the 3 introduced), other organisms identical |
+| Event filter | "Populations and communities" shows 38 events |
+| Console errors | none (desktop and phone) |
+
+
+---
+
+# Earlier test report — stage 4.1: engine in a Web Worker, offline cache (app 0.4.1, simulation 0.4.0)
 
 Date: 2026-12-18. Environment: Linux, Node.js 22.23, npm 10.9, Chrome (headless) for the browser
 check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.1.

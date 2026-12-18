@@ -3,14 +3,17 @@
  * exhausted) + senescence once the individual has spent longer than maxAge_d in its current stage + frost kill of active tissue below the
  * stage's frost threshold. Attached dependants die with their host [E for bryophyte sporophytes].
  * Endosporic gametophytes die when their spore reserves are spent.
+ * Stage 5: host-specific soil pathogens add a conspecific-density hazard to small sporophytes (interactions.ts).
  */
 import type { Ctx } from '../core/context';
 import { daysInStage, kill, stageDef } from '../organisms/individual';
 import { mod } from './development';
+import { adultBiomassIndex, pathogenHazard } from './interactions';
 
 export function mortalityPhase(ctx: Ctx): void {
   const rng = ctx.rng('mortality');
   const w = ctx.state.weather;
+  const adults = (ctx.state.params.interactions?.pathogens ?? 0) > 0 ? adultBiomassIndex(ctx) : null;
   for (const ind of ctx.state.individuals) {
     if (!ind.alive) continue;
     const sd = stageDef(ctx, ind);
@@ -25,11 +28,14 @@ export function mortalityPhase(ctx: Ctx): void {
     let h = ph.baseHazard_d * Math.exp(-0.25 * (t.defense ?? 0)) + ind.health.stress * ind.health.stress * 0.05;
     const old = daysInStage(ctx, ind) > maxAge;
     if (old) h += 0.02;
+    const path = adults ? pathogenHazard(ctx, ind, sd, adults) : 0;
+    h += path;
     const frozen = !ind.health.dormant && w.tmin_C + ctx.state.world.layers.tempOffset_C[ind.cell] < frost;
     if (frozen) h += 0.3;
     if (rng.chance(h)) {
       const cause = frozen ? 'frost'
         : old ? 'senescence'
+        : path > ph.baseHazard_d && rng.chance(path / h) ? 'pathogen'
         : ind.health.stress > 0.3 ? 'stress' : 'background';
       kill(ctx, ind, cause);
     }

@@ -9,6 +9,8 @@ import type { CohortKind, Genome, Individual, PropaguleCohort } from '../core/ty
 import { meiosis } from '../genetics/genome';
 import { dispersalFactor } from '../lifecycles/common';
 import { count } from '../core/events';
+import { ledgerNow, mapArea } from '../ecology/ledger';
+import { noteSexualReproduction } from '../ecology/lifeHistory';
 
 /** Carbon cost per propagule unit (gC) [A]. */
 export const UNIT_COST_GC: Record<CohortKind, number> = { spore: 1e-7, microspore: 1e-7, pollen: 5e-8, megaspore: 2e-4, gemma: 5e-4 };
@@ -23,6 +25,7 @@ export function releaseCohort(
   // Reproductive cost [A]: carbon per unit, paid from the parent's labile pool (a deficit then
   // draws on storage and tissue in the physiology phase).
   parent.resources.carbon_gC = (Math.round((parent.resources.carbon_gC - n * UNIT_COST_GC[kind]) * 1e7) / 1e7 || 0);
+  ledgerNow(ctx.state).carbon.propagules += (n * UNIT_COST_GC[kind]) / mapArea(ctx.state);
   const cohort: PropaguleCohort = {
     id: ctx.state.nextId++,
     kind,
@@ -43,6 +46,8 @@ export function releaseCohort(
     windBiased,
   };
   ctx.newCohorts.push(cohort);
+  if (kind === 'gemma') parent.reproduction.clonalOffspring += n;
+  else noteSexualReproduction(ctx, parent);
   count(ctx.state, `released:${parent.templateId}:${kind}`, n);
   return cohort;
 }

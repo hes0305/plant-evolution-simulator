@@ -5,8 +5,8 @@
  */
 import type { TemplateId } from './types';
 
-export const SIM_VERSION = '0.4.0';
-export const SCHEMA_VERSION = 2;
+export const SIM_VERSION = '0.5.0';
+export const SCHEMA_VERSION = 3;
 
 export interface FounderSpec {
   templateId: TemplateId;
@@ -159,6 +159,39 @@ export interface SimParams {
   meadowGrazing: number;
   /** Days of continuous flooding after which non-tolerant vascular plants start to die. */
   floodToleranceDays: number;
+
+  // ---- Stage 5: community interactions, animals, nutrient cycling ----
+  interactions: InteractionParams;
+  animals: AnimalParams;
+  /** Atmospheric nitrogen deposition (g N m-2 yr-1) [E order of magnitude: 0.1 to 2 in temperate regions]. */
+  nDeposition_gN_m2_yr: number;
+}
+
+/**
+ * Plant interaction modules (stage 5). Each is a strength from 0 (off) to about 1 (default) or
+ * more; all are optional and documented in docs/biological-model.md section 10.
+ */
+export interface InteractionParams {
+  /** Nurse-plant facilitation: seedlings and juveniles under taller cover suffer less drought and heat stress. */
+  facilitation: number;
+  /** Host-specific soil pathogens: seedling and juvenile hazard rises with the number of conspecific adults nearby (Janzen-Connell). */
+  pathogens: number;
+  /** Predation of seeds and spores in the bank by unsimulated small animals; rises with local seed density. */
+  seedPredation: number;
+  /** Mycorrhizal feedback: inoculum builds up under host plants and decays without them; it raises rooted nutrient uptake at a carbon cost. */
+  mycorrhizalFeedback: number;
+  /** Decomposer activity: multiplier on litter decomposition and soil organic-matter mineralization (1 = reference rates). */
+  decomposers: number;
+}
+
+/** Animal agents (stage 5): starting numbers; 0 switches a species off. */
+export interface AnimalParams {
+  /** Insect pollinators. With 0, the abiotic pollinator-activity field of stages 1 to 4 is used. */
+  pollinators: number;
+  /** Large grazing mammals. */
+  grazers: number;
+  /** Fruit-eating birds that disperse and destroy seeds of fleshy-fruited plants. */
+  frugivores: number;
 }
 
 export function defaultClimate(): ClimateParams {
@@ -216,6 +249,9 @@ export function defaultParams(): SimParams {
     fireSpread: 0.35,
     meadowGrazing: 0,
     floodToleranceDays: 10,
+    interactions: { facilitation: 0.5, pathogens: 0.5, seedPredation: 0.5, mycorrhizalFeedback: 0.5, decomposers: 1 },
+    animals: { pollinators: 0, grazers: 0, frugivores: 0 },
+    nDeposition_gN_m2_yr: 1,
   };
 }
 

@@ -8,6 +8,13 @@
  * -> double fertilization: egg + sperm -> zygote (P); two polar nuclei + sperm -> endosperm (3P/2)
  * -> fruit with seeds -> dormancy broken by winter chilling -> germination. Annual and semelparous:
  * the plant dies after releasing its seeds.
+ * Heritable life-history switches (stage 5) [E mechanism, A implementation]: the VRN1-like
+ * 'vernalization' trait sets the chance that a seedling defers flowering until it has passed a
+ * winter as a frost-hardy rosette (biennial habit; cf. FRIGIDA/FLC, Michaels & Amasino 1999), and
+ * the PEP1-like 'perennation' trait sets the chance that a plant survives seed release, returns to
+ * vegetative growth and flowers again after another winter (iteroparous perennial; cf. PEP1 in
+ * Arabis alpina, Wang et al. 2009). Annual, biennial and perennial habits are therefore outcomes
+ * that selection can shift, not fixed template settings.
  * Simplified [A]: pollen grains are realized at each pollinator visit rather than as cohorts;
  * one seed per ovule; self-compatible (the perennial herb template carries gametophytic SI).
  */
@@ -15,6 +22,8 @@ import type { LifeCycleTemplate } from './types';
 import { phys, reproMultiplier, moisture, isSoil, founderGenome, maturity, chillNeed, germinates, seedReserve, dispersalFactor, cellTemp } from './common';
 import { seedPlantTemplate } from './seedPlant';
 import { createIndividual, daysInStage, kill, setStage, freeSlots } from '../organisms/individual';
+import { switchProbability } from '../ecology/lifeHistory';
+import { count } from '../core/events';
 import { initiateOvules, animalPollination, autonomousSelfing, fertilizeOvules, matureSeeds } from '../reproduction/seedPlants';
 
 const P = {
@@ -38,6 +47,11 @@ const P = {
   germinationFirstDay: 5,
   germinationLastDay: 120,
   endOfSeasonDay: 300,
+  /** Cold days (< 5 degC) a deferred rosette needs before it can flower (vernalization). */
+  vernalizationDays: 40,
+  rosetteBreakDay: 60,
+  /** Day of year from which deferred plants harden into frost-tolerant rosettes (late summer). */
+  rosetteDay: 240,
 };
 
 const herb = (maxB: number, h: number, hazard: number) => phys({
@@ -66,7 +80,8 @@ export const annualHerb: LifeCycleTemplate = {
     '[E] Double fertilization: zygote (P) plus endosperm (3P/2, 3x in a diploid).',
     '[E] Selfing is sexual reproduction, not asexual; mixed mating combines outcross and self pollen.',
     '[A] Insects are a pollinator-activity field (warm, dry, open cells), not agents yet.',
-    '[A] Annual life history here is a template setting; in Prompt 4 it becomes an outcome of heritable allocation and phenology.',
+    '[E] Winter-annual, biennial and perennial habits in Brassicaceae differ largely at a few flowering-time loci: FRI/FLC set a vernalization requirement (Michaels & Amasino 1999) and PEP1 (an FLC orthologue) keeps some meristems vegetative so Arabis alpina is perennial (Wang et al. 2009).',
+    '[A] Annual habit is the default outcome; heritable vernalization and perennation switches let individuals become biennial or iteroparous perennials. Strategy shares are measured per lineage (Ecology tab).',
   ],
   stages: [
     { id: 'seed', label: 'Seed (dormant)', phase: 'sporophyte', ploidy: 'P', lifestyle: 'seed', photosynthetic: false, poikilohydric: false, slot: 'seed', glyph: 'dot',
@@ -84,6 +99,10 @@ export const annualHerb: LifeCycleTemplate = {
     { id: 'fruiting', label: 'Fruiting', phase: 'sporophyte', ploidy: 'P', lifestyle: 'freeLiving', photosynthetic: true, poikilohydric: false, slot: 'large', glyph: 'square',
       description: 'Ovaries ripening into fruits; seeds maturing.',
       physiology: herb(6, 0.4, 0.001) },
+    { id: 'rosette', label: 'Overwintering rosette', phase: 'sporophyte', ploidy: 'P', lifestyle: 'freeLiving', photosynthetic: true, poikilohydric: false, slot: 'large', glyph: 'triangle',
+      description: 'Frost-hardy leaf rosette passing the winter; flowers after vernalization (biennial habit) or regrows after fruiting (perennial habit).',
+      physiology: phys({ maxGain_gC_m2_d: 4, sla_m2_gC: 0.02, maxBiomass_gC: 4, resp_d: 0.002, hMax_m: 0.05, tBase_C: 3, tOpt_C: 18,
+        wilt: 0.2, frostKill_C: -20, baseHazard_d: 0.0008, maxAge_d: 250 }) },
   ],
   transitions: [
     { from: 'seed', to: 'seedling', action: 'germinate', note: 'After winter chilling, in spring, on moist soil.' },
@@ -94,7 +113,10 @@ export const annualHerb: LifeCycleTemplate = {
     { from: 'ovule:embryoSac', to: 'ovule:embryo+endosperm', action: 'syngamy', note: 'Double fertilization.' },
     { from: 'flowering', to: 'fruiting', action: 'grow', note: 'Flowering ends; unpollinated ovules may self autonomously.' },
     { from: 'fruiting', to: 'seed', action: 'seedMaturation', note: 'Seeds released from ripe fruits.' },
-    { from: 'fruiting', to: 'dead', action: 'die', note: 'Annual: the plant dies after seed release.' },
+    { from: 'fruiting', to: 'dead', action: 'die', note: 'Annual or biennial: the plant dies after seed release.' },
+    { from: 'vegetative', to: 'rosette', action: 'grow', note: 'Plants that defer flowering (heritable vernalization switch) overwinter as rosettes.' },
+    { from: 'rosette', to: 'vegetative', action: 'grow', note: 'Spring regrowth; flowering follows once vernalized.' },
+    { from: 'fruiting', to: 'vegetative', action: 'grow', note: 'Heritable perennation switch: the plant survives seed release and must pass another winter before flowering again.' },
   ],
 
   makeFounder(ctx, cell, lineage) {
@@ -118,15 +140,28 @@ export const annualHerb: LifeCycleTemplate = {
         ind.resources.carbon_gC = Math.max(0, ind.resources.carbon_gC);
         ind.size.biomass_gC = 0.01;
         setStage(ctx, ind, 'seedling', 'germinate');
+        ind.reproduction.deferFlowering = ctx.rng('development').chance(switchProbability(ind.traits.vernalization ?? 0));
+        if (ind.reproduction.deferFlowering) count(ctx.state, 'lifeHistory:annualHerb:deferFlowering');
       }
       return;
     }
+    const r = ind.reproduction;
+    const vernalized = !r.deferFlowering || r.vernalDays >= (tp.vernalizationDays ?? 40);
+    if (ind.stage === 'rosette' || (ind.stage === 'vegetative' && r.deferFlowering)) {
+      if (cellTemp(ctx, ind.cell) < 5) r.vernalDays++;
+    }
+    if (ind.stage === 'rosette') {
+      if (d >= (tp.rosetteBreakDay ?? 60) && d < (tp.rosetteDay ?? 240) && cellTemp(ctx, ind.cell) > 8) setStage(ctx, ind, 'vegetative', 'grow');
+      return;
+    }
+    // Plants that defer flowering harden into rosettes in late summer (before autumn frosts).
+    if (ind.stage === 'vegetative' && r.deferFlowering && !vernalized && d >= (tp.rosetteDay ?? 240)) { setStage(ctx, ind, 'rosette', 'grow'); return; }
     if (d >= tp.endOfSeasonDay) { kill(ctx, ind, 'annualSenescence'); return; }
     if (ind.stage === 'seedling') {
       if (ind.activeDays >= tp.vegetativeAfter_activeDays * maturity(ind)) setStage(ctx, ind, 'vegetative', 'grow');
     } else if (ind.stage === 'vegetative') {
       const longDay = w.dayLength_h >= tp.floweringDayLength_h || d >= tp.floweringLatestDay;
-      if (longDay && ind.size.biomass_gC >= tp.floweringMinBiomass_gC * maturity(ind)) {
+      if (longDay && vernalized && ind.size.biomass_gC >= tp.floweringMinBiomass_gC * maturity(ind)) {
         setStage(ctx, ind, 'flowering', 'grow');
         const n = Math.max(2, Math.min(tp.maxOvules, Math.round(ind.size.biomass_gC * tp.ovulesPerGramBiomass * reproMultiplier(ind))));
         initiateOvules(ctx, ind, n);
@@ -166,7 +201,15 @@ export const annualHerb: LifeCycleTemplate = {
       seed.reproduction.seedTissue = { nutritive: 'endosperm', nutritivePloidy: ov.nutritivePloidy ?? (3 * ind.ploidy) / 2 };
       seed.dispersing = { kernelMean_m: tp.seedKernelMean_m * dispersalFactor(ind), windBiased: false };
     });
-    if (ind.reproduction.ovules.length === 0) kill(ctx, ind, 'senescenceAfterSeedRelease');
+    if (ind.reproduction.ovules.length === 0) {
+      if (ctx.cal.dayOfYear < tp.endOfSeasonDay - 30 && ctx.rng('development').chance(switchProbability(ind.traits.perennation ?? 0))) {
+        // Perennation: return to vegetative growth; the next flowering needs another winter.
+        ind.reproduction.deferFlowering = true;
+        ind.reproduction.vernalDays = 0;
+        setStage(ctx, ind, 'vegetative', 'grow');
+        count(ctx.state, 'lifeHistory:annualHerb:perennation');
+      } else kill(ctx, ind, 'senescenceAfterSeedRelease');
+    }
   },
 };
 
@@ -181,6 +224,7 @@ export const perennialHerb = seedPlantTemplate({
   organs: 'hermaphrodite flowers', seedDescription: 'Seed in a fleshy berry, dispersed by birds.',
   juvenileLabel: 'Juvenile rosette', adultLabel: 'Flowering perennial', adultDescription: 'Iteroparous perennial: flowers every summer, dies back to a rootstock in winter (not drawn).',
   founderBiomass_gC: 8,
+  clonalOrgan: 'Stolons (runners)',
   physiology: {
     seed: herbSeed,
     seedling: phys({ maxGain_gC_m2_d: 6, sla_m2_gC: 0.025, maxBiomass_gC: 0.5, resp_d: 0.008, hMax_m: 0.05, tBase_C: 5, tOpt_C: 22, wilt: 0.2, frostKill_C: -8, baseHazard_d: 0.003, maxAge_d: 730 }),
@@ -193,8 +237,11 @@ export const perennialHerb = seedPlantTemplate({
     pollinatorVisitRate_d: 3, pollinatorRadius_cells: 4, geitonogamyShare: 0.2, ovulesPerVisit: 2,
     pollinationToFertilization_d: 1, seedMaturation_d: 30, seedKernelMean_m: 15, seedWindBiased: 0, seedReserve_gC: 0.01,
     chillDaysRequired: 30, germinationLastDay: 130, germinationMinMoisture: 0.35,
+    runnerRate_d: 0.01, runnerMinBiomass_gC: 6, runnerCost_gC: 1.5,
   },
   notes: [
+    '[E] Many perennial herbs spread clonally by stolons (runners) that root at nodes, producing ramets of one genet (e.g. Fragaria; Harper 1977, Population Biology of Plants).',
+    '[A] Runners: after flowering (days 150-270), an adult above 6 gC roots a ramet in a free neighbouring soil cell with daily chance 0.01 x 2 x clonal module, costing 1.5 gC; ramets are physiologically independent at once (no clonal integration).',
     '[E] Flowers with stamens and carpels; ovules enclosed in the ovary; double fertilization gives a zygote (P) and endosperm (3P/2).',
     '[E] Gametophytic self-incompatibility (GSI): a pollen tube is arrested in the style when its own haploid S allele matches either S allele of the pistil, so self pollen and pollen sharing an S allele fail (Takayama & Isogai 2005).',
     '[E] GSI often breaks down in polyploids because diploid pollen carrying two different S alleles is accepted (competitive interaction; Mable 2004).',
