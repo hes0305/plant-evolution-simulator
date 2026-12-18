@@ -1,6 +1,6 @@
 // Generated at build time by build/offlineCache.ts. Do not edit.
-const CACHE = "plant-sim-800c6c16e969";
-const FILES = ["./","./index.html","./assets/index-Co9rqRtg.js","./assets/index-jCHdoAWx.css","./favicon.svg","./icon-192.png","./icon-512.png","./manifest.webmanifest"];
+const CACHE = "plant-sim-0314e26999da";
+const FILES = ["./","./index.html","./assets/index-hui3n_Il.js","./assets/index-jCHdoAWx.css","./favicon.svg","./icon-192.png","./icon-512.png","./manifest.webmanifest"];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
