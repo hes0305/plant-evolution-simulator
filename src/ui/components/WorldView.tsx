@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
 import type { PointerEvent as RPointerEvent } from 'react';
-import type { SimState, TemplateId } from '../../engine';
+import type { TemplateId } from '../../engine';
 import { renderWorld, LAYER_LABELS, type MapLayer } from '../../rendering/worldRenderer';
+import type { SimView } from '../../sync/view';
 
 interface Props {
-  sim: SimState;
+  sim: SimView;
   version: number;
   layer: MapLayer;
   onLayer(l: MapLayer): void;

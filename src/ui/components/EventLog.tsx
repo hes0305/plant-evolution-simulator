@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { formatDate, type SimState, TEMPLATES } from '../../engine';
+import { formatDate, TEMPLATES } from '../../engine';
+import type { SimView } from '../../sync/view';
 
-export function EventLog({ sim }: { sim: SimState }) {
+export function EventLog({ sim }: { sim: SimView }) {
   const [onlyNotable, setOnlyNotable] = useState(false);
   const events = sim.events.filter((e) => !onlyNotable || e.level !== 'info').slice(-200).reverse();
   return (

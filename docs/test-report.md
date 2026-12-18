@@ -1,4 +1,4 @@
-# Test report — stage 4: environment and niches (simulator 0.4.0)
+# Test report — stage 4.1: engine in a Web Worker, offline cache (app 0.4.1, simulation 0.4.0)
 
 Date: 2026-12-18. Environment: Linux, Node.js 22.23, npm 10.9, Chrome (headless) for the browser
 check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.1.
@@ -8,10 +8,38 @@ check. Package versions: Vite 8.4.4, Vitest 5.1.2, TypeScript 7.1.2, React 19.3.
 | Command | Result |
 | --- | --- |
 | `npm run typecheck` (`tsc -b`) | No errors. |
-| `npm test` | **122 passed, 0 failed**, 10 files, about 90 s. |
-| `npm run build` | Built `dist/` (JS 435 kB, 135 kB gzipped). |
+| `npm test` | **130 passed, 0 failed**, 11 files, about 87 s. |
+| `npm run build` | Built `dist/` (JS 590 kB with the inlined worker, 183 kB gzipped; `sw.js`, manifest, icons). |
 | `npm run preview` + three headless Chrome scripts (desktop; phone viewport 412 × 900 with touch; Inspector performance check) | No console errors; details below. |
-| `YEARS=10 npm run demo` | See the demonstration run below. |
+| `YEARS=10 npm run demo` | Stage 4 run below; the engine code did not change in 4.1 (same hashes confirmed in tests). |
+
+## Stage 4.1 tests (`tests/worker.test.ts`, 8 tests)
+
+| Test | Checks |
+| --- | --- |
+| Host runs to the next year | worker logic with a fake clock reaches tick 365 with the same state hash as running directly; last view says "target" |
+| Speed, pause, step, edits | run at 60 d/s, pause, edits applied at once (pH, fire), an introduction queued, one step: same hash as the main-thread engine |
+| Queries | full state has the same hash; a cell's details list its individuals with performance factors; trait statistics have n > 0 and r = 1 on the diagonal |
+| Errors | an engine exception becomes an error message instead of a silent stop |
+| Views | every living individual and cohort is present in light form (exact field list), and views, cell details and trait data can be posted (structured clone) |
+| Census | records sent incrementally rebuild the full rolling census exactly |
+| Size | the view of the default world at day 120 is under a third of the full state |
+| Service worker | the generated `sw.js` lists the files, caches them at install, falls back to the cached page and deletes old caches; it parses |
+
+## Browser check of 4.1 (built app, headless Chrome, `npm run preview`)
+
+| Check | Observed |
+| --- | --- |
+| Default engine | "background worker" in the Status tab |
+| Advance year, state hash | worker `4f5d1f4f6a185c5e` at tick 365; main thread (`?engine=main`) the same hash |
+| Responsiveness at maximum speed for 4 s, year 2 | worker: 61 frames per second, no long tasks, worst frame gap 17 ms. Main thread: 24 frames per second, 4 long tasks (208 ms), worst gap 67 ms |
+| Inspector | individual details and performance factors load from the worker |
+| Genetics | trait statistics load from the worker (386 gametophytes sampled) |
+| Editing | painting pH 4 applies ("Soil pH set to 4 in 9 cell(s)") |
+| Save in browser, Reset, Load | saved and restored at tick 432 |
+| Offline | Status shows "Offline use: ready"; with the network switched off, a reload opens the app and Step 1 day works in the worker |
+| Fallback | with `Worker` made to throw, the app runs on the main thread and the Status tab explains why; stepping works |
+| Earlier scripts (desktop, phone editor, Inspector) | all pass; no console errors |
 
 ## Stage 4 tests (`tests/environment.test.ts`, 28 tests)
 

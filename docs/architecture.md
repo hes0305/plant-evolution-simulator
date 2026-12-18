@@ -1,6 +1,6 @@
 # Architecture overview
 
-Stages 1 to 4 (simulator 0.4.0). Follows sections 7 and 8 of the design spec, with the differences listed at the end.
+Stages 1 to 4 (app 0.4.1, simulation 0.4.0). Follows sections 7 and 8 of the design spec, with the differences listed at the end.
 
 ## Layers
 
@@ -13,10 +13,14 @@ Stages 1 to 4 (simulator 0.4.0). Follows sections 7 and 8 of the design spec, wi
 * **Engine** (`src/engine`) has no React or DOM imports. It is a set of functions over one plain,
   JSON-serializable `SimState` object: `createSimulation`, `step`, `runTicks`, `advanceSeason`,
   `advanceYear`, `queueCommand`, `stateHash`. It runs headless in Node (tests, `npm run demo`).
-* **UI** (`src/ui`) keeps the state in a React ref, runs ticks inside a per-frame time budget
-  (28 ms) from `requestAnimationFrame`, and re-renders panels at most about 10 times per second.
-  User actions that change the world (introducing founders) go through the engine's command queue
-  and take effect at the start of the next tick, where they are logged in `commandLog`.
+* **Sync** (`src/sync`, stage 4.1) runs the engine in a Web Worker (`engine.worker.ts` wrapping
+  `EngineHost` in `host.ts`) or, as a fallback, on the main thread (`MainThreadClient` in
+  `client.ts`). Both implement one `EngineClient` interface: run, pause, speed, step, run to the
+  next season or year, commands, replace state, and three queries (full state, one cell's details,
+  trait statistics). See "Engine in a Web Worker" below.
+* **UI** (`src/ui`) holds only the latest `SimView` from the engine client and re-renders when a
+  new one arrives. User actions that change the world go through the engine's command queue and
+  are logged in `commandLog`.
 * **Renderer** (`src/rendering`) draws layers and individuals from state; nothing it draws feeds back.
 * **Persistence** (`src/persistence`) writes and reads the experiment JSON and IndexedDB records.
 
@@ -64,6 +68,45 @@ Disturbance runs after the light and field phases and before physiology, which d
 spec's order (disturbance before hydrology): a fire's open canopy and ash then affect the same
 day's growth, and the day's water balance is computed on the pre-fire canopy. All spec phases are
 now present.
+
+## Engine in a Web Worker (stage 4.1)
+
+```
+ page (React, Canvas)                         worker (EngineHost + engine)
+   run / pause / speed / step / runTo  ───▶    runs ticks in 40 ms slices, reads messages between slices
+   commands (edits, introductions)     ───▶    queueCommand (+ applyPendingCommands for edits)
+   getState / queryCell / queryTraits  ───▶    full state / CellDetail / TraitSummaryData
+                                       ◀───    view (at most every 150 ms, slower if views are costly,
+                                               never before the page acknowledged the last one)
+```
+
+* **Why a view, not the state.** The full state costs about 50 µs per individual to copy (genomes,
+  regulatory state, history): about 0.4 s at 10,000 individuals. A view (`src/sync/view.ts`) keeps
+  everything except individuals and propagule cohorts, which it reduces to the fields the map and
+  summary panels use; census records are sent incrementally. Details are fetched on demand: the
+  Inspector asks for one cell (individuals, propagule bank and performance factors), the Genetics
+  tab for trait statistics, Save for the full state.
+* **Back-pressure.** The worker sends a new view only after the page has acknowledged the previous
+  one, so a slow phone never builds up a queue of views.
+* **Determinism.** The host calls the same engine functions in the same order as the main-thread
+  engine; a test (`tests/worker.test.ts`) and a browser check confirm identical state hashes.
+* **Fallback.** `useSimulation` starts on the main thread at once, then tries to move the state into
+  a worker. If the worker cannot be created, reports an error, or does not answer within 5 s, the
+  run stays on the main thread and the Status tab shows the reason. The player can switch engines
+  at any time; the switch pauses, copies the exact state, and resumes.
+* **Worker packaging.** The worker is inlined in the main bundle (`?worker&inline`) and started
+  from a blob: URL, which works on hosts that block separate worker files (sandboxed frames).
+  Cost: about 150 kB more JavaScript.
+
+## Offline cache (stage 4.1)
+
+`build/offlineCache.ts` is a small Vite plugin that writes `dist/sw.js` at build time with the list
+of every built file and a cache name derived from their contents. The service worker caches all of
+them at install; pages are fetched network-first (4 s timeout) with the cached page as the offline
+fallback, and other files cache-first. Each new build replaces the old cache. `src/ui/offline.ts`
+registers it and reports the status in the Status tab. Service workers need https or localhost and
+are refused in sandboxed frames; there the app still runs, without the offline cache.
+`public/manifest.webmanifest` and the 192 and 512 px icons make the app installable.
 
 ## Editing between ticks (stage 4)
 
@@ -116,12 +159,10 @@ was about 40 ms).
 
 ## Differences from the design spec in this stage
 
-* The engine runs on the main thread inside a frame budget, not in a Web Worker. At the default
-  world size a tick takes about 15 to 56 ms (stage 4, 14 lineages, up to about 9,000 individuals),
-  so the page stays responsive; moving the engine to a worker (with a main-thread fallback) is the
-  next performance increment.
+* The engine runs in a Web Worker as specified (stage 4.1), with a main-thread fallback the spec
+  did not ask for.
 * World layers are plain number arrays rather than `Float32Array`, which keeps saves simple JSON.
-  Typed arrays come with the worker move.
+  Copying them to the page costs about 6 to 10 ms per view, so typed arrays were not needed yet.
 * Seed-plant female gametophytes live in ovule records, as specified; spores and pollen are cohorts
   with lazy genotypes, as specified. Male microgametophytes of the heterosporous lycophyte are
   individuals (so they can be inspected) rather than cohorts.

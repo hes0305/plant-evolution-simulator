@@ -1,4 +1,4 @@
-# Known limitations (stage 4, simulator 0.4.0)
+# Known limitations (stage 4.1, app 0.4.1, simulation 0.4.0)
 
 ## Biology
 
@@ -104,13 +104,20 @@
 
 ## Engineering
 
-* The engine runs on the main thread inside a 28 ms frame budget. A tick costs about 15 ms early in
-  a run and about 55 ms (Node) once about 9,000 individuals exist; stage 4 environment processes
-  add about 5% (fields, hydrology routing, tolerance curves). Later years run at roughly 15 to 20
-  days per second on a desktop and slower on a phone. **Next increment: move the engine into a Web
-  Worker** (it ships with the app, so it still works offline; a main-thread fallback stays for
-  hosts that block workers), add a small offline cache so the app opens with no connection after
-  the first visit, and store individuals and world layers in typed arrays.
+* The engine runs in a Web Worker, so the page stays responsive, but the simulation itself is no
+  faster: about 15 ms per tick early in a run and about 55 ms (Node) at about 9,000 individuals,
+  so later years run at roughly 15 to 20 days per second on a desktop and slower on a phone.
+  Splitting one run across several workers, or typed-array storage, would be the next speed step.
+* While the engine runs in the worker, the page sees a view a few times a second, so the map can
+  be up to about 0.2 s behind the engine. Saving while running saves the state at the moment of
+  the click; the full copy takes about a second at 10,000 individuals.
+* **Offline use needs the app's own address.** The claude.ai artifact page runs inside a sandboxed
+  frame that refuses service workers, so the offline cache is unavailable there (the Status tab
+  says so; the worker still runs). Served from its own https address (any static host) or from
+  `npm run preview`, the app caches itself and can be installed to the home screen. Export JSON
+  downloads are also refused in that frame; Save in browser works.
+* The main-thread fallback cannot be tested on every host; it is tested by blocking workers in
+  headless Chrome.
 * Dead individuals are not kept, so pedigrees exist only through living individuals' parent ids and
   lineage statistics. A full pedigree store is needed for Prompt 8.
 * World editing works through logged commands (replayable), and parameters can be edited in the

@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import {
-  type SimState, type EditableLayer, type PatchKind, type DisturbanceKind, type CommandInput,
+  type EditableLayer, type PatchKind, type DisturbanceKind, type CommandInput,
   EDITABLE_LAYERS, PARENT_MATERIALS, PRESETS, presetParams, climateNormals, climateAt,
 } from '../../engine';
 import { ParamInput } from './ParamInput';
+import type { SimView } from '../../sync/view';
 
 export type Tool =
   | { kind: 'inspect' }
@@ -53,7 +54,7 @@ const DISTURBANCE_FIELDS: [string, string][] = [
 const MONTHS = ['Mar-Apr', 'Apr-May', 'May-Jun', 'Jun-Jul', 'Jul-Aug', 'Aug-Sep', 'Sep-Oct', 'Oct-Nov', 'Nov-Dec', 'Dec-Jan', 'Jan-Feb', 'Feb-Mar'];
 
 interface Props {
-  sim: SimState;
+  sim: SimView;
   tool: Tool;
   onTool(t: Tool): void;
   brush: number;

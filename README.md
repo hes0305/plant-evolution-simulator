@@ -1,4 +1,4 @@
-# Plant Evolution Simulator — stage 4: environment and niches
+# Plant Evolution Simulator — stage 4.1: environment and niches, offline
 
 An individual-based, spatially explicit plant life-cycle simulator that runs in a modern browser,
 with no server, account or API key. Stage 1 of the roadmap in the design spec
@@ -30,14 +30,27 @@ Other commands:
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Runs all 122 unit tests once (about 90 s). |
+| `npm test` | Runs all 130 unit tests once (about 90 s). |
 | `npm run typecheck` | TypeScript type check of the app and tests. |
 | `npm run build` | Type-checks, then builds a static site into `dist/`. |
 | `npm run preview` | Serves the built `dist/` at http://localhost:4173. |
 | `npm run demo` | Runs the 10-year reproducible demonstration headless and prints populations by stage, reproduction counters, generation times and population genetics. Use `SEED=abc YEARS=5 npm run demo` to change it. |
 
-The built `dist/` folder is a static site: any static web server can host it, and it keeps working
-offline once loaded.
+The built `dist/` folder is a static site: any static web server can host it.
+
+## Offline use and the background engine
+
+* The simulation runs in a background **Web Worker**, so the page stays smooth at any speed. The
+  worker is part of the app itself; nothing is downloaded or sent anywhere. If a browser or host
+  will not start it, the app runs the simulation on the page instead and says so in the Status
+  tab, where you can also switch between the two at any time (`?engine=main` forces the page).
+* **Offline:** served from its own https address (any static host, such as GitHub Pages or
+  Netlify) or from `npm run preview`, the app stores all its files in the browser at the first
+  visit (a service worker) and then opens and runs with no connection. On Android, open it in
+  Chrome and choose "Add to Home screen" or "Install app" to get an app icon. The Status tab shows
+  "Offline use: ready" once the files are stored.
+* The claude.ai artifact page cannot offer the offline cache: it runs the app inside a sandboxed
+  frame that blocks service workers. The background worker still runs there.
 
 ## How to play
 
@@ -98,9 +111,11 @@ src/
     ecology/           physiology and resource economy, niche tolerance curves, disturbance, development, mortality, census
     reproduction/      water-film fertilization, seed-plant pollination and seeds, propagules, dispersal, recruitment
     speciation/        lineage records, generation accounting, population genetics (speciation proper is Prompt 8)
+  sync/                engine clients: Web Worker host and messages, main-thread fallback, views
   rendering/           canvas renderer (reads state, never writes it)
   persistence/         JSON experiment format and IndexedDB saves
   ui/                  React components and the run loop hook
+build/                 Vite plugin that writes the offline service worker
 tests/                 Vitest unit tests; tests/demo holds the reproducible demonstration
 docs/                  biological model guide, architecture, data dictionary, limitations, test report
 ```

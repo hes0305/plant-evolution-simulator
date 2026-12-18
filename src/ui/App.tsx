@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSimulation } from './useSimulation';
 import { Controls } from './components/Controls';
 import { WorldView } from './components/WorldView';
@@ -10,7 +10,7 @@ import { SavePanel } from './components/SavePanel';
 import { ModelPanel } from './components/ModelPanel';
 import { GeneticsPanel } from './components/GeneticsPanel';
 import { EnvironmentPanel, toolCommand, type Tool } from './components/EnvironmentPanel';
-import { queueCommand, applyPendingCommands, brushCells, PRESETS, presetParams, type CommandInput, type TemplateId, TEMPLATES } from '../engine';
+import { brushCells, PRESETS, presetParams, type CommandInput, type TemplateId, TEMPLATES } from '../engine';
 import { invalidateRenderCaches } from '../rendering/worldRenderer';
 import type { MapLayer } from '../rendering/worldRenderer';
 
@@ -29,18 +29,15 @@ export function App() {
   const [tool, setTool] = useState<Tool>({ kind: 'inspect' });
   const [brush, setBrush] = useState(1);
   // Editor commands are queued and applied at once (between ticks), then logged for replay.
-  const command = (cmd: CommandInput) => {
-    queueCommand(s.simRef.current, cmd);
-    applyPendingCommands(s.simRef.current);
-    invalidateRenderCaches();
-    s.refresh();
-  };
+  const command = (cmd: CommandInput) => s.edit(cmd);
+  // Each new view may carry edited terrain: let the renderer recompute its cached ranges.
+  useEffect(() => { invalidateRenderCaches(); }, [s.version]);
   const painting = tool.kind !== 'inspect';
 
   return (
     <div className="app">
       <header>
-        <h1>Plant Evolution Simulator <span className="muted small">stage 4: environment and niches</span></h1>
+        <h1>Plant Evolution Simulator <span className="muted small">stage 4.1: environment and niches · runs offline</span></h1>
         <Controls
           mode={s.mode} busy={s.busy} speed={s.speed} seed={s.sim.seed}
           onStart={s.start} onPause={s.pause} onStep={s.stepOnce} onSeason={s.advanceSeason} onYear={s.advanceYear}
@@ -57,10 +54,9 @@ export function App() {
             onSelectCell={(c) => {
               if (introduce) {
                 const n = TEMPLATES[introduce].clade === 'bryophyte' ? 1 : 3;
-                queueCommand(s.simRef.current, { type: 'introduce', templateId: introduce, cell: c, count: n });
+                s.enqueue({ type: 'introduce', templateId: introduce, cell: c, count: n });
                 setMessage(`Queued ${n} ${TEMPLATES[introduce].label} founder(s) for the next tick.`);
                 setIntroduce(null);
-                s.refresh();
               } else { setCell(c); setTab('inspector'); }
             }}
           />
@@ -68,13 +64,13 @@ export function App() {
         </div>
         <div className="right">
           <nav className="tabs">{TABS.map(([id, label]) => <button key={id} className={tab === id ? 'active' : ''} onClick={() => setTab(id)}>{label}</button>)}</nav>
-          {tab === 'status' && <StatusPanel sim={s.sim} mode={s.mode} lastTickMs={s.lastTickMs} />}
+          {tab === 'status' && <StatusPanel sim={s.sim} mode={s.mode} lastTickMs={s.lastTickMs} engine={s.engine} onEngine={s.switchEngine} />}
           {tab === 'lifecycles' && (
             <LifeCyclePanel sim={s.sim} hidden={hidden} introduce={introduce}
               onIntroduce={setIntroduce}
               onToggleHidden={(id) => setHidden((h) => { const n = new Set(h); if (n.has(id)) n.delete(id); else n.add(id); return n; })} />
           )}
-          {tab === 'genetics' && <GeneticsPanel sim={s.sim} />}
+          {tab === 'genetics' && <GeneticsPanel sim={s.sim} version={s.version} queryTraits={s.queryTraits} />}
           {tab === 'world' && (
             <EnvironmentPanel sim={s.sim} tool={tool} onTool={setTool} brush={brush} onBrush={setBrush} onCommand={command}
               onPreset={(seed, id) => {
@@ -84,8 +80,8 @@ export function App() {
                 setMessage(`Built "${p.label}" from seed "${seed}".`);
               }} />
           )}
-          {tab === 'inspector' && <Inspector sim={s.sim} cell={cell} />}
-          {tab === 'saves' && <SavePanel sim={s.sim} onLoad={(st) => { s.replaceState(st); setCell(null); }} onMessage={setMessage} />}
+          {tab === 'inspector' && <Inspector sim={s.sim} cell={cell} version={s.version} queryCell={s.queryCell} />}
+          {tab === 'saves' && <SavePanel getState={s.getState} onLoad={(st) => { s.replaceState(st); setCell(null); }} onMessage={setMessage} />}
           {tab === 'model' && <ModelPanel sim={s.sim} onSetParam={(path, value) => command({ type: 'setParam', path, value })} />}
         </div>
       </main>

@@ -1,7 +1,13 @@
-import { calendarView, type SimState, TEMPLATES, TEMPLATE_ORDER, meanGenerationTime_d } from '../../engine';
-import type { RunMode } from '../useSimulation';
+import { calendarView, TEMPLATES, TEMPLATE_ORDER, meanGenerationTime_d } from '../../engine';
+import type { RunMode, EngineStatus } from '../useSimulation';
+import type { SimView } from '../../sync/view';
+import type { EngineKind } from '../../sync/client';
+import { useOffline } from '../offline';
 
-export function StatusPanel({ sim, mode, lastTickMs }: { sim: SimState; mode: RunMode; lastTickMs: number }) {
+interface Props { sim: SimView; mode: RunMode; lastTickMs: number; engine: EngineStatus; onEngine(kind: EngineKind): void }
+
+export function StatusPanel({ sim, mode, lastTickMs, engine, onEngine }: Props) {
+  const offline = useOffline();
   const cal = calendarView(sim.tick);
   const w = sim.weather;
   const living = sim.individuals.length;
@@ -19,6 +25,14 @@ export function StatusPanel({ sim, mode, lastTickMs }: { sim: SimState; mode: Ru
           <tr><th>Living individuals</th><td>{living.toLocaleString()} (all stages)</td></tr>
           <tr><th>Propagule bank</th><td>{sim.cohorts.length.toLocaleString()} cohorts, {units.toLocaleString()} units (spores, micro/megaspores, pollen)</td></tr>
           <tr><th>Seed</th><td><code>{sim.seed}</code> · simulator {sim.simVersion}</td></tr>
+          <tr className="engine-row"><th>Engine</th><td>
+            {engine.switching ? 'starting…' : engine.kind === 'worker' ? 'background worker (the page stays responsive while it runs)' : 'main thread (on the page itself)'}
+            {' '}<button className="small" disabled={engine.switching} onClick={() => onEngine(engine.kind === 'worker' ? 'main' : 'worker')}>
+              {engine.kind === 'worker' ? 'Use main thread' : 'Use background worker'}</button>
+            {engine.note && <div className="muted small">{engine.note}</div>}
+          </td></tr>
+          <tr className="offline-row"><th>Offline use</th><td>{offline.status === 'ready' ? 'ready' : offline.status === 'checking' ? 'checking…' : offline.status === 'dev' ? 'development build' : 'not available here'}
+            <div className="muted small">{offline.detail}</div></td></tr>
         </tbody>
       </table>
       <h3>Lineages: generations are measured, not assumed</h3>

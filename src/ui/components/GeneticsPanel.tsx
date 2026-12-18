@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  type SimState, type PopGenRecord, type Phase, TEMPLATES, TEMPLATE_ORDER, TRAITS, CHROMOSOMES, LOCI, MODULES, NODES,
-  traitSummary,
+  type PopGenRecord, type Phase, TEMPLATES, TEMPLATE_ORDER, TRAITS, CHROMOSOMES, LOCI, MODULES, NODES,
+  
 } from '../../engine';
+import type { SimView, TraitQuery, TraitSummaryData } from '../../sync/view';
 
 const DOMAINS = ['morphology', 'physiology', 'phenology', 'reproduction', 'lifeHistory'] as const;
 const CORR_TRAITS = ['photosynthesis', 'respiration', 'waterUse', 'desiccationTolerance', 'defense', 'maturationRate', 'reproEffort', 'longevity'];
@@ -10,7 +11,7 @@ const CORR_TRAITS = ['photosynthesis', 'respiration', 'waterUse', 'desiccationTo
 const f = (v: number | null | undefined, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? '–' : v.toFixed(d));
 
 /** A small SVG line chart of one statistic over censuses, one line per lineage. */
-function Series({ sim, stat, label, max }: { sim: SimState; stat: keyof PopGenRecord; label: string; max?: number }) {
+function Series({ sim, stat, label, max }: { sim: SimView; stat: keyof PopGenRecord; label: string; max?: number }) {
   const W = 360, H = 110, P = 24;
   const recs = sim.census.filter((c) => c.genetics);
   if (recs.length < 2) return <p className="muted small">{label}: needs two or more censuses.</p>;
@@ -40,7 +41,7 @@ function Series({ sim, stat, label, max }: { sim: SimState; stat: keyof PopGenRe
 }
 
 /** Realized niche per lineage at the latest census: the environment where living plants are. */
-function NicheTable({ sim }: { sim: SimState }) {
+function NicheTable({ sim }: { sim: SimView }) {
   const latest = [...sim.census].reverse().find((c) => c.niches);
   if (!latest) return null;
   const ms = (v: [number, number], d = 2) => `${v[0].toFixed(d)} ± ${v[1].toFixed(d)}`;
@@ -69,7 +70,8 @@ function NicheTable({ sim }: { sim: SimState }) {
   );
 }
 
-export function GeneticsPanel({ sim }: { sim: SimState }) {
+export function GeneticsPanel({ sim, version, queryTraits }: { sim: SimView; version: number; queryTraits(q: TraitQuery): Promise<TraitSummaryData> }) {
+  const [ts, setTs] = useState<TraitSummaryData | null>(null);
   const [linId, setLinId] = useState<number>(sim.lineages[0]?.id ?? 0);
   const [phaseChoice, setPhase] = useState<Phase | null>(null);
   const latest = [...sim.census].reverse().find((c) => c.genetics);
@@ -78,8 +80,16 @@ export function GeneticsPanel({ sim }: { sim: SimState }) {
   // Default to the dominant, free-living phase: the gametophyte in bryophytes, the sporophyte otherwise.
   const phase: Phase = phaseChoice ?? (clade === 'bryophyte' ? 'gametophyte' : 'sporophyte');
   const relevant = TRAITS.filter((t) => t.clades.includes(clade));
-  const ts = lin ? traitSummary(sim, lin.id, relevant.map((t) => t.name), phase) : null;
   const corrTraits = CORR_TRAITS.filter((t) => relevant.some((r) => r.name === t));
+  // Trait statistics need every individual's traits, so the engine computes them (in the worker when it runs there).
+  const linKey = lin?.id ?? -1;
+  useEffect(() => {
+    if (linKey < 0) { setTs(null); return; }
+    let live = true;
+    const names = TRAITS.filter((t) => t.clades.includes(clade)).map((t) => t.name);
+    queryTraits({ lineageId: linKey, names, phase, corrNames: CORR_TRAITS.filter((t) => names.includes(t)) }).then((d) => { if (live) setTs(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [linKey, clade, phase, version, queryTraits]);
   const order = TEMPLATE_ORDER.map((id) => sim.lineages.find((l) => l.templateId === id)).filter((l): l is NonNullable<typeof l> => !!l);
 
   return (
@@ -144,7 +154,7 @@ export function GeneticsPanel({ sim }: { sim: SimState }) {
                   <thead><tr><th />{corrTraits.map((t) => <th key={t} title={t}>{t.slice(0, 6)}</th>)}</tr></thead>
                   <tbody>{corrTraits.map((a) => (
                     <tr key={a}><th>{a}</th>{corrTraits.map((b) => {
-                      const r = a === b ? 1 : ts.corr(a, b);
+                      const r = a === b ? 1 : ts.corr[a]?.[b] ?? null;
                       const bg = r === null ? 'transparent' : r > 0 ? `rgba(40,120,200,${Math.abs(r) * 0.6})` : `rgba(200,80,40,${Math.abs(r) * 0.6})`;
                       return <td key={b} className="num" style={{ background: bg }}>{f(r)}</td>;
                     })}</tr>

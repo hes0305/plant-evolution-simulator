@@ -2,7 +2,8 @@
  * Canvas renderer for the landscape view. Pure drawing from state; it never changes the state and
  * nothing it draws feeds back into the simulation.
  */
-import type { Individual, PatchKind, SimState, TemplateId } from '../engine/core/types';
+import type { PatchKind, TemplateId } from '../engine/core/types';
+import type { SimView, LiteIndividual } from '../sync/view';
 import { TEMPLATES } from '../engine/lifecycles/registry';
 import type { Glyph, StageDef } from '../engine/lifecycles/types';
 
@@ -79,7 +80,7 @@ function mix(a: [number, number, number], b: [number, number, number], t: number
 }
 
 const stageMaps = new Map<TemplateId, Map<string, StageDef>>();
-function stageOf(ind: Individual): StageDef {
+function stageOf(ind: LiteIndividual): StageDef {
   let m = stageMaps.get(ind.templateId);
   if (!m) { m = new Map(TEMPLATES[ind.templateId].stages.map((s) => [s.id, s])); stageMaps.set(ind.templateId, m); }
   return m.get(ind.stage)!;
@@ -97,7 +98,7 @@ export function invalidateRenderCaches(): void { elevRange = null; }
 const WATER_RGB: [number, number, number] = [80, 140, 210];
 const seq = (lo: [number, number, number], hi: [number, number, number], v: number, min: number, max: number) => rgb(mix(lo, hi, (v - min) / (max - min || 1)));
 
-export function cellColor(state: SimState, cell: number, layer: MapLayer): string {
+export function cellColor(state: SimView, cell: number, layer: MapLayer): string {
   const L = state.world.layers;
   const yrs = (t: number) => (t < 0 ? 99 : (state.tick - t) / 365);
   switch (layer) {
@@ -203,7 +204,7 @@ function drawGlyph(g: CanvasRenderingContext2D, glyph: Glyph, x: number, y: numb
 }
 
 /** Glyph size in pixels for an individual, scaled by height relative to its stage maximum. */
-function glyphRadius(ind: Individual, sd: StageDef, cellPx: number): number {
+function glyphRadius(ind: LiteIndividual, sd: StageDef, cellPx: number): number {
   const base = cellPx / 16;
   if (sd.lifestyle === 'seed') return 1.4 * base;
   if (sd.phase === 'gametophyte') return 2 * base;
@@ -212,7 +213,7 @@ function glyphRadius(ind: Individual, sd: StageDef, cellPx: number): number {
   return (2.2 + 3.2 * Math.min(1, rel)) * base;
 }
 
-export function renderWorld(g: CanvasRenderingContext2D, state: SimState, o: RenderOptions): void {
+export function renderWorld(g: CanvasRenderingContext2D, state: SimView, o: RenderOptions): void {
   elevRange = null;
   const { width, height } = state.world;
   const px = o.cellPx;
@@ -244,7 +245,7 @@ export function renderWorld(g: CanvasRenderingContext2D, state: SimState, o: Ren
   }
   if (o.showIndividuals) {
     // Draw in order: seeds, gametophytes, sporophytes by height, attached sporophytes last.
-    const order = (ind: Individual) => {
+    const order = (ind: LiteIndividual) => {
       const sd = stageOf(ind);
       return sd.lifestyle === 'seed' ? 0 : sd.phase === 'gametophyte' ? 1 : sd.lifestyle === 'attached' ? 3 : 2;
     };

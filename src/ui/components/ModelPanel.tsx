@@ -1,5 +1,6 @@
-import { type SimState, PIPELINE, TEMPLATES, TEMPLATE_ORDER } from '../../engine';
+import { PIPELINE, TEMPLATES, TEMPLATE_ORDER } from '../../engine';
 import { ParamInput } from './ParamInput';
+import type { SimView } from '../../sync/view';
 
 /** Environment notes (stage 4); details and full references in docs/biological-model.md section 4. */
 const ENV_NOTES: string[] = [
@@ -13,7 +14,7 @@ const ENV_NOTES: string[] = [
   '[A] Performance is the product of light, temperature, water, nutrient, pH, salinity, metal, flood and heat factors. Each tolerance is heritable and each has a cost, so specialization involves trade-offs.',
 ];
 
-export function ModelPanel({ sim, onSetParam }: { sim: SimState; onSetParam(path: string, value: number): void }) {
+export function ModelPanel({ sim, onSetParam }: { sim: SimView; onSetParam(path: string, value: number): void }) {
   return (
     <div className="panel model">
       <h3>Update pipeline (one tick = one day)</h3>

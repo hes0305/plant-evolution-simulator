@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.1 — engine in a Web Worker, offline cache (2026-12-18)
+
+The simulation model is unchanged (simulation version stays 0.4.0): the same seed gives the same
+results, and 0.4.0 saves load without warnings.
+
+* The engine runs in a background Web Worker by default, so the page stays responsive at any speed.
+  The worker ships inside the app (created from a blob: URL), needs no server and works offline.
+* The page receives a light view of the state several times a second (map layers, clock, weather,
+  lineages, census, events, and each individual's position, stage and height); full details of a
+  cell, trait statistics and the full state for saving are fetched from the worker on request.
+* Main-thread fallback: if a worker cannot start (blocked by the host, an error, or no answer in
+  5 s) the engine runs on the page as before, and the Status tab says why. The Status tab also lets
+  you switch engines at any time without losing the run; `?engine=main` in the address forces the
+  main thread.
+* Offline cache: a generated service worker (`sw.js`, from `build/offlineCache.ts`) stores every
+  app file at the first visit; the app then opens and runs with no connection. A web app manifest
+  and icons let browsers install it to the home screen. Hosts that forbid service workers (such as
+  the claude.ai artifact frame) still run the app online, and the Status tab says the cache is
+  unavailable there.
+* Tests: 130 (8 new in `tests/worker.test.ts`), plus a headless Chrome check of worker mode,
+  main-thread mode, the fallback, offline reload and identical state hashes in both engines.
+
 ## 0.4.0 — stage 4: environment and niches (2026-12-18)
 
 * Terrain: fractal elevation with tilt and optional valley; slope, aspect, D8 flow routing,

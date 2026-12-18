@@ -1,17 +1,29 @@
-import { useState } from 'react';
-import { type SimState, TEMPLATES, cellLabel, soilMoistureFraction, formatDate, LOCI, TRAITS, NODES, MODULES, PARENT_MATERIALS, LANDFORMS, createContext, performanceBreakdown } from '../../engine';
+import { useEffect, useState } from 'react';
+import { TEMPLATES, cellLabel, soilMoistureFraction, formatDate, LOCI, TRAITS, NODES, MODULES, PARENT_MATERIALS, LANDFORMS } from '../../engine';
+import type { CellDetail, SimView } from '../../sync/view';
 
 const WATER_LABEL = ['none', 'stream', 'pond', 'marsh'];
 
-export function Inspector({ sim, cell }: { sim: SimState; cell: number | null }) {
+interface Props { sim: SimView; cell: number | null; version: number; queryCell(cell: number): Promise<CellDetail> }
+
+export function Inspector({ sim, cell, version, queryCell }: Props) {
   const [selected, setSelected] = useState<number | null>(null);
+  const [detail, setDetail] = useState<CellDetail | null>(null);
+  // Individuals and their performance come from the engine (in the worker, when it runs there).
+  useEffect(() => {
+    if (cell === null) return;
+    let live = true;
+    queryCell(cell).then((d) => { if (live) setDetail(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [cell, version, queryCell]);
   if (cell === null) return <div className="panel"><p className="muted">Click a cell on the map to inspect its environment and the individuals in it.</p></div>;
   const L = sim.world.layers;
   const patch = sim.world.patches[L.patchId[cell]];
-  const here = sim.individuals.filter((i) => i.cell === cell);
-  const cohorts = sim.cohorts.filter((c) => c.cell === cell);
+  const current = detail && detail.cell === cell ? detail : null;
+  const here = current?.individuals ?? [];
+  const cohorts = current?.cohorts ?? [];
   const ind = here.find((i) => i.id === selected) ?? null;
-  const perf = ind ? performanceBreakdown(createContext(sim), ind) : null;
+  const perf = ind ? current!.perf[ind.id] ?? null : null;
   return (
     <div className="panel inspector">
       <h3>Cell {cellLabel(sim.world, cell)} (index {cell})</h3>
@@ -29,7 +41,7 @@ export function Inspector({ sim, cell }: { sim: SimState; cell: number | null })
         <tr><th>Pollinators</th><td>activity {L.pollinators[cell].toFixed(2)}</td></tr>
         <tr><th>Soil nutrients</th><td>{L.soilNutrients[cell].toFixed(3)} available now · fertility {L.fertility[cell].toFixed(2)} (relative, 0 to 1) · combined mineral stress {L.mineralStress[cell].toFixed(2)} · water capacity {L.whc_mm[cell]} mm · infiltration {L.infiltration_mm_d[cell]} mm/d</td></tr>
       </tbody></table>
-      <h3>Individuals here ({here.length})</h3>
+      <h3>Individuals here ({current ? here.length : '…'})</h3>
       <table className="grid small">
         <thead><tr><th>#</th><th>Lineage</th><th>Stage</th><th>Phase</th><th>Ploidy</th><th>Sex</th><th>Age</th><th>Biomass</th></tr></thead>
         <tbody>

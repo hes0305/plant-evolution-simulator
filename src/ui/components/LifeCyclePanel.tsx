@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { type SimState, type TemplateId, TEMPLATES, TEMPLATE_ORDER, CLADE_ORDER, CLADE_LABEL } from '../../engine';
+import { type TemplateId, TEMPLATES, TEMPLATE_ORDER, CLADE_ORDER, CLADE_LABEL } from '../../engine';
 import { drawLegendGlyph } from '../../rendering/worldRenderer';
+import type { SimView } from '../../sync/view';
 
 function Glyph({ templateId, stageId }: { templateId: TemplateId; stageId: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -16,7 +17,7 @@ const DELIVERY_TEXT = {
 } as const;
 
 interface Props {
-  sim: SimState;
+  sim: SimView;
   hidden: Set<TemplateId>;
   onToggleHidden(id: TemplateId): void;
   introduce: TemplateId | null;

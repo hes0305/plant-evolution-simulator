@@ -3,9 +3,9 @@ import { type SimState, stateHash } from '../../engine';
 import { serializeExperiment, parseExperiment } from '../../persistence/experiment';
 import { saveToBrowser, listBrowserSaves, loadBrowserSave, deleteBrowserSave, type SaveSummary } from '../../persistence/browserStore';
 
-interface Props { sim: SimState; onLoad(s: SimState): void; onMessage(m: string): void }
+interface Props { getState(): Promise<SimState>; onLoad(s: SimState): void; onMessage(m: string): void }
 
-export function SavePanel({ sim, onLoad, onMessage }: Props) {
+export function SavePanel({ getState, onLoad, onMessage }: Props) {
   const [name, setName] = useState('My experiment');
   const [saves, setSaves] = useState<SaveSummary[]>([]);
   const [hash, setHash] = useState<string | null>(null);
@@ -26,22 +26,24 @@ export function SavePanel({ sim, onLoad, onMessage }: Props) {
       <p className="muted small">A save holds the seed, simulator version, scenario, all parameters, the full state (including random-number positions and your introductions) and a state hash. Loading it continues the run exactly.</p>
       <div className="row">
         <input value={name} onChange={(e) => setName(e.target.value)} />
-        <button onClick={() => {
-          const blob = new Blob([serializeExperiment(sim, name)], { type: 'application/json' });
+        <button onClick={async () => {
+          // The full state comes from the engine; while running, this is the state at the moment of the click.
+          const full = await getState();
+          const blob = new Blob([serializeExperiment(full, name)], { type: 'application/json' });
           const a = document.createElement('a');
           a.href = URL.createObjectURL(blob);
-          a.download = `${name.replace(/[^a-z0-9-_]+/gi, '_')}-tick${sim.tick}.json`;
+          a.download = `${name.replace(/[^a-z0-9-_]+/gi, '_')}-tick${full.tick}.json`;
           a.click();
           URL.revokeObjectURL(a.href);
         }}>Export JSON</button>
         <label className="button">Import JSON<input type="file" accept="application/json,.json" hidden onChange={async (e) => {
           const f = e.target.files?.[0]; if (!f) return; load(await f.text()); e.target.value = '';
         }} /></label>
-        <button onClick={async () => { try { await saveToBrowser(sim, name); onMessage(`Saved "${name}" in this browser at tick ${sim.tick}.`); refresh(); } catch (e) { onMessage(String(e)); } }}>Save in browser</button>
+        <button onClick={async () => { try { onMessage('Saving…'); const full = await getState(); await saveToBrowser(full, name); onMessage(`Saved "${name}" in this browser at tick ${full.tick}.`); refresh(); } catch (e) { onMessage(String(e)); } }}>Save in browser</button>
       </div>
       <div className="row small">
-        <button className="small" onClick={() => setHash(stateHash(sim))}>Compute state hash</button>
-        {hash && <code>{hash} at tick {sim.tick}</code>}
+        <button className="small" onClick={async () => { const full = await getState(); setHash(`${stateHash(full)} at tick ${full.tick}`); }}>Compute state hash</button>
+        {hash && <code>{hash}</code>}
       </div>
       <h4>Saved in this browser (IndexedDB)</h4>
       {saves.length === 0 ? <p className="muted small">No browser saves yet.</p> : (
